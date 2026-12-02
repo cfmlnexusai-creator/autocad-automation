@@ -103,6 +103,16 @@ class Settings:
         )
         load_dotenv(dotenv_path, override=True)
 
+        # A blank line in .env ("OPENAI_BASE_URL=") becomes an empty string in
+        # os.environ, and libraries that read the environment directly cannot
+        # tell that apart from a deliberate setting. The OpenAI SDK, for one,
+        # takes OPENAI_BASE_URL="" as the base URL and fails every request with
+        # a bare "Connection error.". A key left blank means "unset", so unset
+        # it rather than letting the empty string travel.
+        for name, value in dotenv_values(dotenv_path).items() if dotenv_path.is_file() else ():
+            if not (value or "").strip() and not (os.environ.get(name) or "").strip():
+                os.environ.pop(name, None)
+
         def pick(*names: str) -> str | None:
             for source in (file_env, os.environ):
                 for name in names:

@@ -238,7 +238,12 @@ class AutoCadConnection:
 
         try:
             doc = self._retry(_add)
-            name = self._retry(lambda: doc.Name)
+            # Documents.Add hands back a proxy that cannot resolve its own
+            # members until AutoCAD settles, so asking it for .Name directly
+            # burns the whole busy timeout and fails a drawing AutoCAD did in
+            # fact create. document_name() waits briefly, then lets the active
+            # document -- the one just added -- answer instead.
+            name = self.document_name(doc)
             # A new drawing becomes active by itself; only force it if it did not.
             if self._retry(lambda: app.ActiveDocument.Name) != name:
                 self._retry(lambda: doc.Activate())
