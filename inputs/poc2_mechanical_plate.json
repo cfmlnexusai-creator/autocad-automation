@@ -1,0 +1,55 @@
+{
+  "_note": "SYNTHETIC EXAMPLE - not a client specification",
+  "part_number": "MP-07",
+  "description": "Mounting plate",
+  "units": "mm",
+  "plate": {
+    "width": 240.0,
+    "height": 140.0,
+    "thickness": 12.0
+  },
+  "holes": [
+    {
+      "ref": "H1",
+      "x": 20.0,
+      "y": 20.0,
+      "diameter": 11.0
+    },
+    {
+      "ref": "H2",
+      "x": 220.0,
+      "y": 20.0,
+      "diameter": 11.0
+    },
+    {
+      "ref": "H3",
+      "x": 220.0,
+      "y": 120.0,
+      "diameter": 11.0
+    },
+    {
+      "ref": "H4",
+      "x": 20.0,
+      "y": 120.0,
+      "diameter": 11.0
+    },
+    {
+      "ref": "C1",
+      "x": 120.0,
+      "y": 70.0,
+      "diameter": 46.0
+    },
+    {
+      "ref": "S1",
+      "x": 70.0,
+      "y": 70.0,
+      "diameter": 8.5
+    },
+    {
+      "ref": "S2",
+      "x": 170.0,
+      "y": 70.0,
+      "diameter": 8.5
+    }
+  ]
+}

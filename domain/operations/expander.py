@@ -1,0 +1,216 @@
+"""Plan -> execution program.
+
+Every operation becomes one or more primitives with explicit numbers. This is
+the step that guarantees drawing accuracy: a ``*_from_data`` operation is
+unrolled here, in Python, reading the client's own values out of the normalised
+dataset. The model never supplies those coordinates and never does the
+arithmetic.
+"""
+
+from __future__ import annotations
+
+from domain.exceptions import PlanExpansionError
+from domain.geometry import rectangle_from_corners, rectangle_vertices
+from domain.models import (
+    DrawingPlan,
+    ExecutionProgram,
+    NormalizedDataset,
+    PrimitiveOp,
+)
+
+
+def _num(record: dict, field: str, dataset_name: str, row: int) -> float:
+    value = record.get(field)
+    if value is None:
+        raise PlanExpansionError(
+            f"dataset {dataset_name!r} row {row}: field {field!r} is empty",
+            details={"dataset": dataset_name, "row": row, "field": field},
+        )
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise PlanExpansionError(
+            f"dataset {dataset_name!r} row {row}: field {field!r} is not numeric ({value!r})",
+            details={"dataset": dataset_name, "row": row, "field": field},
+        ) from exc
+
+
+def expand_plan(
+    plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None
+) -> ExecutionProgram:
+    datasets = datasets or {}
+    primitives: list[PrimitiveOp] = []
+
+    def emit(
+        op_id: str,
+        kind: str,
+        layer: str | None,
+        params: dict,
+        row: int | None = None,
+        derivation: dict | None = None,
+    ) -> None:
+        primitives.append(
+            PrimitiveOp(
+                id=f"{op_id}#{len(primitives) + 1:05d}",
+                plan_operation_id=op_id,
+                kind=kind,  # type: ignore[arg-type]
+                layer=layer,
+                params=params,
+                source_row=row,
+                derivation=derivation,
+            )
+        )
+
+    def dataset_for(name: str, op_id: str) -> NormalizedDataset:
+        dataset = datasets.get(name)
+        if dataset is None:
+            raise PlanExpansionError(
+                f"operation {op_id} references unknown dataset {name!r}",
+                details={"dataset": name, "available": sorted(datasets)},
+            )
+        return dataset
+
+    for op in plan.operations:
+        kind = op.type
+
+        if kind == "create_layer":
+            emit(op.id, "create_layer", None,
+                 {"name": op.name, "color": op.color, "linetype": op.linetype})
+
+        elif kind == "draw_line":
+            emit(op.id, "draw_line", op.layer, {"start": op.start[:2], "end": op.end[:2]})
+
+        elif kind == "draw_polyline":
+            emit(op.id, "draw_polyline", op.layer,
+                 {"points": [p[:2] for p in op.points], "closed": op.closed})
+
+        elif kind == "draw_rectangle":
+            emit(op.id, "draw_rectangle", op.layer,
+                 {"points": rectangle_from_corners(op.corner1, op.corner2), "closed": True})
+
+        elif kind == "draw_circle":
+            emit(op.id, "draw_circle", op.layer, {"center": op.center[:2], "radius": op.radius})
+
+        elif kind == "draw_arc":
+            emit(op.id, "draw_arc", op.layer,
+                 {"center": op.center[:2], "radius": op.radius,
+                  "start_angle": op.start_angle, "end_angle": op.end_angle})
+
+        elif kind == "add_text":
+            emit(op.id, "add_text", op.layer,
+                 {"position": op.position[:2], "text": op.text, "height": op.height,
+                  "rotation": op.rotation, "justify": op.justify})
+
+        elif kind == "add_dimension":
+            emit(op.id, "add_dimension", op.layer,
+                 {"kind": op.kind, "start": op.start[:2], "end": op.end[:2],
+                  "dim_line": op.dim_line[:2], "text_height": op.text_height})
+
+        # ---- data-driven ------------------------------------------------- #
+        elif kind == "draw_rectangles_from_data":
+            dataset = dataset_for(op.dataset, op.id)
+            for record in dataset.records:
+                row = int(record.get("source_row", 0))
+                x = _num(record, op.x_field, op.dataset, row)
+                y = _num(record, op.y_field, op.dataset, row)
+                w = _num(record, op.width_field, op.dataset, row)
+                h = _num(record, op.height_field, op.dataset, row)
+                if w <= 0 or h <= 0:
+                    raise PlanExpansionError(
+                        f"dataset {op.dataset!r} row {row}: non-positive size {w}x{h}",
+                        details={"dataset": op.dataset, "row": row},
+                    )
+                points = rectangle_vertices(
+                    center=[x, y] if op.anchor == "center" else None,
+                    corner=None if op.anchor == "center" else [x, y],
+                    width=w, height=h, anchor=op.anchor,
+                )
+                emit(
+                    op.id, "draw_rectangle", op.layer, {"points": points, "closed": True}, row,
+                    derivation={
+                        "dataset": op.dataset,
+                        "source_file": dataset.source_file,
+                        "sheet": dataset.sheet,
+                        "source_row": row,
+                        "fields": {
+                            "x": op.x_field, "y": op.y_field,
+                            "width": op.width_field, "height": op.height_field,
+                        },
+                        "values": {"x": x, "y": y, "width": w, "height": h},
+                        "method": f"rectangle_vertices(anchor={op.anchor})",
+                    },
+                )
+
+        elif kind == "draw_circles_from_data":
+            dataset = dataset_for(op.dataset, op.id)
+            for record in dataset.records:
+                row = int(record.get("source_row", 0))
+                x = _num(record, op.x_field, op.dataset, row)
+                y = _num(record, op.y_field, op.dataset, row)
+                if op.radius_field:
+                    radius = _num(record, op.radius_field, op.dataset, row)
+                elif op.diameter_field:
+                    radius = _num(record, op.diameter_field, op.dataset, row) / 2.0
+                else:
+                    radius = float(op.radius or 0.0)
+                if radius <= 0:
+                    raise PlanExpansionError(
+                        f"dataset {op.dataset!r} row {row}: non-positive radius {radius}",
+                        details={"dataset": op.dataset, "row": row},
+                    )
+                emit(
+                    op.id, "draw_circle", op.layer, {"center": [x, y], "radius": radius}, row,
+                    derivation={
+                        "dataset": op.dataset,
+                        "source_file": dataset.source_file,
+                        "sheet": dataset.sheet,
+                        "source_row": row,
+                        "fields": {
+                            "x": op.x_field, "y": op.y_field,
+                            "radius": op.radius_field, "diameter": op.diameter_field,
+                        },
+                        "values": {"x": x, "y": y, "radius": radius},
+                        "method": (
+                            "radius_field" if op.radius_field
+                            else "diameter_field/2" if op.diameter_field
+                            else "constant_radius"
+                        ),
+                    },
+                )
+
+        elif kind == "add_texts_from_data":
+            dataset = dataset_for(op.dataset, op.id)
+            for record in dataset.records:
+                row = int(record.get("source_row", 0))
+                x = _num(record, op.x_field, op.dataset, row) + op.dx
+                y = _num(record, op.y_field, op.dataset, row) + op.dy
+                text = record.get(op.text_field)
+                if text is None or str(text).strip() == "":
+                    raise PlanExpansionError(
+                        f"dataset {op.dataset!r} row {row}: text field {op.text_field!r} is empty",
+                        details={"dataset": op.dataset, "row": row},
+                    )
+                emit(
+                    op.id, "add_text", op.layer,
+                    {"position": [x, y], "text": str(text), "height": op.height,
+                     "rotation": 0.0, "justify": op.justify}, row,
+                    derivation={
+                        "dataset": op.dataset,
+                        "source_file": dataset.source_file,
+                        "sheet": dataset.sheet,
+                        "source_row": row,
+                        "fields": {"x": op.x_field, "y": op.y_field, "text": op.text_field},
+                        "values": {"x": x, "y": y, "text": str(text)},
+                        "method": f"position + offset(dx={op.dx:g}, dy={op.dy:g})",
+                    },
+                )
+
+        else:  # pragma: no cover - the discriminated union makes this unreachable
+            raise PlanExpansionError(f"no expansion rule for operation type {kind!r}")
+
+    return ExecutionProgram(
+        job_id=plan.job_id,
+        plan_hash=plan.plan_hash(),
+        units=plan.units,
+        primitives=primitives,
+    )

@@ -1,0 +1,57 @@
+{
+  "version": "1.0",
+  "description": "Placeholder CAD standards. Replace with the client's actual standards before production.",
+  "units": "mm",
+  "min_text_height_mm": 2,
+  "max_text_height_mm": 2000,
+  "default_text_height_mm": 150,
+  "layers": {
+    "naming_note": "Suggested names only. The AI may choose others; validation checks characters and length, not vocabulary.",
+    "suggested": {
+      "structural_columns": "S-COLS",
+      "structural_grid": "S-GRID",
+      "annotation_tags": "S-TAGS",
+      "dimensions": "S-DIMS",
+      "title": "S-TITLE",
+      "geometry": "GEOMETRY",
+      "holes": "HOLES",
+      "centrelines": "CENTRELINES"
+    },
+    "colors": {
+      "S-COLS": 1,
+      "S-GRID": 8,
+      "S-TAGS": 7,
+      "S-DIMS": 4,
+      "S-TITLE": 2,
+      "GEOMETRY": 7,
+      "HOLES": 3,
+      "CENTRELINES": 8
+    }
+  },
+  "dimension": {
+    "default_text_height_mm": 150,
+    "arrow_size_ratio": 0.6
+  },
+  "limits": {
+    "max_coordinate_mm": 1000000,
+    "max_entities_per_drawing": 20000
+  },
+  "text_height_guidance": {
+    "note": "default_text_height_mm suits building-scale drawings tens of metres across. It is NOT a universal default.",
+    "rule": "Choose a text height of roughly 2-3% of the drawing's largest dimension.",
+    "examples": [
+      {
+        "drawing_extent_mm": 30000,
+        "suggested_text_height_mm": 150
+      },
+      {
+        "drawing_extent_mm": 10000,
+        "suggested_text_height_mm": 250
+      },
+      {
+        "drawing_extent_mm": 240,
+        "suggested_text_height_mm": 6
+      }
+    ]
+  }
+}

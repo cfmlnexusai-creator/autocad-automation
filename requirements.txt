@@ -1,0 +1,16 @@
+# Verified dependency set for the AutoCAD AI POC.
+#
+# These are the exact versions the POC was developed and demonstrated against
+# on Python 3.13.3 / Windows. pyproject.toml carries the
+# looser ranges for installation; this file records what was actually run, so a
+# behaviour difference can be traced to a dependency change.
+#
+#   pip install -r requirements.txt
+
+pydantic==2.12.5
+openpyxl==3.1.5
+python-dotenv==1.2.1
+openai==3.60.0
+mcp==1.26.0
+anyio==4.12.1
+pywin32==311; sys_platform == 'win32'

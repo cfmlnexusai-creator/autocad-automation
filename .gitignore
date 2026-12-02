@@ -1,0 +1,37 @@
+# --- secrets -----------------------------------------------------------------
+# .env holds the OpenAI key. Only .env.example is committed.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# --- python ------------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# --- generated per job -------------------------------------------------------
+# Job artefacts (plans, datasets, traces, reports, DWGs) and logs are
+# reproducible output, not source. They are kept on disk for inspection but are
+# not committed. See README "Verified demonstration outputs" for which job
+# directories hold the verified results.
+outputs/
+logs/
+
+# Generated AutoLISP driver files and the cross-process execution lock.
+autolisp/_run/
+
+# --- AutoCAD leftovers -------------------------------------------------------
+*.dwl
+*.dwl2
+*.bak
+*.sv$
+*.err

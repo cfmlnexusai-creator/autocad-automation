@@ -1,0 +1,194 @@
+"""Planning tools: capability discovery, standards and plan validation.
+
+These let the AI check its own work before submitting, and they are the
+mechanism by which a newly added CAD capability becomes discoverable without
+any change to the orchestrator.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from application.services.dataset_service import DatasetStore
+from config.settings import VERSIONS, Settings
+from domain.models import (
+    DATA_DRIVEN_OPERATIONS,
+    SUPPORTED_OPERATIONS,
+    DrawingPlan,
+    PlanDraft,
+    PlannerInfo,
+    PlanOutput,
+    operation_schemas,
+)
+from domain.operations import expand_plan
+from domain.validators import validate_plan
+from infrastructure.logging.setup import get_logger
+
+log = get_logger("mcp.planning")
+
+NOT_IMPLEMENTED = {
+    "insert_block": "Block insertion is in the capability registry but not implemented in this POC.",
+    "set_entity_properties": "Per-entity property overrides are not implemented in this POC; "
+                             "set properties through the entity's layer instead.",
+}
+
+
+#: Fields every operation shares; omitted from the per-operation summary.
+COMMON_FIELDS = {"id", "type", "depends_on", "source", "comment"}
+
+
+def _summarise(name: str, schema: dict) -> dict[str, Any]:
+    """One compact line per operation instead of a full JSON Schema.
+
+    The full schemas total about 12 KB, which is large enough to be truncated
+    on its way back to the model -- and an operation the model never sees is an
+    operation it never uses.
+    """
+    properties = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    fields = [f for f in properties if f not in COMMON_FIELDS]
+    return {
+        "name": name,
+        "summary": (schema.get("description") or "").split("\n")[0][:160],
+        "required": [f for f in fields if f in required],
+        "optional": [f for f in fields if f not in required],
+    }
+
+
+def register(mcp) -> None:
+    @mcp.tool()
+    def get_supported_operations(operation: str | None = None) -> dict[str, Any]:
+        """List the CAD operations you may use.
+
+        Returns a compact field summary for every operation. Pass `operation`
+        to get the full JSON schema for just that one; the submit_drawing_plan
+        tool already carries the complete schemas, so you rarely need to.
+
+        Anything not listed here is unsupported. Do not invent operation types.
+
+        Args:
+            operation: Optional operation name to get the full schema for.
+        """
+        schemas = operation_schemas()
+
+        if operation:
+            if operation not in schemas:
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": "UNKNOWN_OPERATION",
+                        "layer": "interfaces.mcp",
+                        "message": f"{operation!r} is not a supported operation.",
+                        "details": {"supported": list(SUPPORTED_OPERATIONS)},
+                    },
+                }
+            return {"ok": True, "operation": operation, "schema": schemas[operation]}
+
+        return {
+            "ok": True,
+            "tool_schema_version": VERSIONS["tool_schema"],
+            "plan_schema_version": VERSIONS["plan_schema"],
+            "operations": [_summarise(name, schemas[name]) for name in SUPPORTED_OPERATIONS],
+            "not_implemented": NOT_IMPLEMENTED,
+            "how_to_choose": {
+                "geometry_is_in_an_input_file": (
+                    "Use a *_from_data operation: "
+                    f"{', '.join(sorted(DATA_DRIVEN_OPERATIONS))}. One operation draws every "
+                    "row, so 200 columns is ONE operation. Never emit one explicit operation "
+                    "per row, and never call calculate_* once per row -- the engine does that "
+                    "expansion itself using the client's own values."
+                ),
+                "geometry_was_described_in_words": (
+                    "Compose explicit operations (draw_rectangle, draw_circle, ...) and use "
+                    "the calculate_* tools for the arithmetic."
+                ),
+            },
+            "rules": [
+                "Every layer used must first be created by a create_layer operation.",
+                "Operation ids must be unique; depends_on may only reference earlier ids.",
+                "Coordinates are in the plan's units, X to the right and Y upwards.",
+                "Set requires_clarification instead of inventing a value you were not given.",
+            ],
+        }
+
+    @mcp.tool()
+    def get_drawing_standards() -> dict[str, Any]:
+        """The CAD standards in force: units, text-height limits, suggested
+        layer names and colours, and hard coordinate limits.
+
+        Suggested layer names are guidance, not a closed list.
+        """
+        settings = Settings.load()
+        return {"ok": True, "standards": settings.standards()}
+
+    @mcp.tool()
+    def validate_drawing_plan(job_id: str, plan: dict) -> dict[str, Any]:
+        """Check a draft plan without drawing anything.
+
+        Runs the same validation the engine runs before execution: operation
+        schemas, dependencies, layer declarations, dataset fields, coordinate
+        ranges and drawing standards. Returns the issues so you can fix them.
+
+        Args:
+            job_id: The current job id.
+            plan: A draft plan object, same shape as submit_drawing_plan takes.
+        """
+        settings = Settings.load()
+        try:
+            draft = PlanDraft.model_validate(plan)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "passed": False,
+                "schema_error": str(exc)[:4000],
+                "hint": "Fix the operation objects against get_supported_operations schemas.",
+            }
+
+        candidate = DrawingPlan(
+            job_id=job_id,
+            drawing_name=draft.drawing_name,
+            units=draft.units,
+            source_files=draft.source_files,
+            datasets=draft.datasets,
+            operations=draft.operations,
+            missing_information=draft.missing_information,
+            assumptions=draft.assumptions,
+            requires_clarification=draft.requires_clarification,
+            clarification_questions=draft.clarification_questions,
+            planner=PlannerInfo(
+                prompt_version=VERSIONS["prompt"], tool_schema_version=VERSIONS["tool_schema"]
+            ),
+            output=PlanOutput(dwg_name="preview.dwg"),
+        )
+
+        store = DatasetStore(settings.outputs_dir)
+        datasets = {}
+        for name in set(draft.datasets) | set(store.names(job_id)):
+            try:
+                datasets[name] = store.load(job_id, name)
+            except Exception:
+                continue
+
+        report = validate_plan(candidate, datasets, settings.standards())
+
+        entities = None
+        if report.passed:
+            # Expansion is the real test: it reads every referenced value out of
+            # the datasets, so it catches problems schema checks cannot see.
+            try:
+                entities = expand_plan(candidate, datasets).expected_entities
+            except Exception as exc:
+                return {
+                    "ok": True,
+                    "passed": False,
+                    "issues": [i.model_dump() for i in report.issues],
+                    "expansion_error": str(exc),
+                    "hint": "A data-driven operation referenced a missing or non-numeric value.",
+                }
+
+        return {
+            "ok": True,
+            "passed": report.passed,
+            "entities_that_would_be_created": entities,
+            "issues": [i.model_dump() for i in report.issues[:40]],
+        }

@@ -1,0 +1,409 @@
+"""The end-to-end drawing workflow.
+
+    prompt + input files
+        -> input validation
+        -> AI planning over MCP tools
+        -> deterministic validation (with one AI revision round)
+        -> clarification, if the AI needs it
+        -> user approval, bound to the exact plan
+        -> CAD execution
+        -> verification
+        -> DWG + reports
+
+Every artefact is written into the job directory as it is produced, so a job
+can be inspected or replayed afterwards without re-running the AI.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+from application.services.dataset_service import DatasetStore
+from application.services.execution_service import ExecutionService
+from application.services.plan_service import PlanService
+from config.settings import VERSIONS, Settings
+from domain.exceptions import (
+    AIPlanningError,
+    ApprovalRejectedError,
+    CadAutomationError,
+)
+from domain.models import (
+    DrawingPlan,
+    ExecutionReport,
+    PlanDraft,
+    PlannerInfo,
+    PlanOutput,
+    RequirementReport,
+    ValidationReport,
+)
+from domain.validators import validate_input_file
+from infrastructure.ai.drawing_planner import DrawingPlanner
+from infrastructure.ai.prompts import REQUIREMENT_FEEDBACK_TEMPLATE
+from infrastructure.ai.requirement_checker import review as semantic_review
+from infrastructure.logging.setup import get_logger
+
+
+def validate_only(plans, plan: DrawingPlan) -> ValidationReport:
+    """Validate a candidate without overwriting the current job's report."""
+    return plans.validate(plan)
+
+log = get_logger("workflow")
+
+ApprovalCallback = Callable[[DrawingPlan, ValidationReport, RequirementReport | None], bool]
+ClarificationCallback = Callable[[list[str]], list[str]]
+
+
+def new_job_id(prefix: str = "JOB") -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return f"{prefix}-{stamp}-{secrets.token_hex(2)}"
+
+
+@dataclass
+class PlanningOutcome:
+    plan: DrawingPlan
+    validation: ValidationReport
+    requirements: RequirementReport | None = None
+    warnings: list[str] = field(default_factory=list)
+    clarification_rounds: int = 0
+    correction_rounds: int = 0
+    timings_ms: dict[str, int] = field(default_factory=dict)
+
+
+class _Stopwatch:
+    """Accumulates per-stage durations for the performance report."""
+
+    def __init__(self) -> None:
+        self.timings: dict[str, int] = {}
+
+    def time(self, name: str, action):
+        import time as _time
+
+        start = _time.perf_counter()
+        try:
+            return action()
+        finally:
+            elapsed = int((_time.perf_counter() - start) * 1000)
+            self.timings[name] = self.timings.get(name, 0) + elapsed
+
+
+class DrawingWorkflow:
+    def __init__(self, settings: Settings, planner: DrawingPlanner) -> None:
+        self.settings = settings
+        self.planner = planner
+        self.plans = PlanService(settings)
+        self.execution = ExecutionService(settings)
+        self.datasets = DatasetStore(settings.outputs_dir)
+
+    # -- planning ---------------------------------------------------------- #
+
+    def plan(
+        self,
+        prompt: str,
+        input_files: list[str],
+        *,
+        job_id: str | None = None,
+        drawing_name: str | None = None,
+        on_clarification: ClarificationCallback | None = None,
+    ) -> PlanningOutcome:
+        job_id = job_id or new_job_id()
+        job_dir = self.settings.job_dir(job_id)
+        watch = _Stopwatch()
+
+        warnings: list[str] = []
+        watch.time(
+            "file_inspection",
+            lambda: [warnings.extend(validate_input_file(p)) for p in input_files],
+        )
+        self._snapshot_inputs(job_dir, prompt, input_files)
+
+        clarifications: list[tuple[str, str]] = []
+        rounds = 0
+
+        while True:
+            draft, stats = watch.time(
+                "ai_planning",
+                lambda: self.planner.plan(job_id, prompt, input_files, clarifications or None),
+            )
+            self._write_trace(job_dir, stats)
+
+            if draft.requires_clarification:
+                if on_clarification is None:
+                    raise AIPlanningError(
+                        "The request is missing information the AI will not invent.",
+                        details={
+                            "missing_information": draft.missing_information,
+                            "questions": draft.clarification_questions,
+                        },
+                    )
+                if rounds >= self.settings.max_clarification_turns:
+                    raise AIPlanningError(
+                        f"Still missing information after {rounds} clarification round(s).",
+                        details={"questions": draft.clarification_questions},
+                    )
+                answers = watch.time(
+                    "clarification_wait", lambda: on_clarification(draft.clarification_questions)
+                )
+                clarifications += list(zip(draft.clarification_questions, answers))
+                rounds += 1
+                continue
+            break
+
+        plan = self._finalise(job_id, prompt, draft, stats, drawing_name)
+        self.plans.save(plan)
+        validation = watch.time("plan_validation", lambda: self.plans.validate(plan))
+
+        if not validation.passed:
+            log.warning("plan failed validation; asking the planner to revise it once")
+            revised, revise_stats = watch.time(
+                "ai_planning",
+                lambda: self.planner.revise(
+                    job_id, prompt, input_files, draft, validation.as_feedback()
+                ),
+            )
+            self._merge_stats(stats, revise_stats)
+            self._write_trace(job_dir, stats)
+
+            draft = revised
+            plan = self._finalise(job_id, prompt, revised, stats, drawing_name)
+            self.plans.save(plan)
+            validation = watch.time("plan_validation", lambda: self.plans.validate(plan))
+
+        # --- requirement completeness, with bounded AI correction --------- #
+        requirements = None
+        corrections = 0
+        if validation.passed:
+            requirements = watch.time(
+                "requirement_verification", lambda: self.execution.check_requirements(plan)
+            )
+
+            while (
+                not requirements.passed
+                and corrections < self.settings.max_requirement_corrections
+            ):
+                corrections += 1
+                log.warning(
+                    "plan is valid but incomplete (round %d): %s",
+                    corrections,
+                    [c.requirement_id for c in requirements.gaps],
+                )
+                feedback = REQUIREMENT_FEEDBACK_TEMPLATE.format(gaps=requirements.as_feedback())
+                revised, revise_stats = watch.time(
+                    "ai_planning",
+                    lambda: self.planner.revise(job_id, prompt, input_files, draft, feedback),
+                )
+                self._merge_stats(stats, revise_stats)
+                self._write_trace(job_dir, stats)
+
+                candidate = self._finalise(job_id, prompt, revised, stats, drawing_name)
+                candidate_validation = watch.time(
+                    "plan_validation", lambda: validate_only(self.plans, candidate)
+                )
+                if not candidate_validation.passed:
+                    log.warning("the corrected plan does not validate; keeping the previous one")
+                    break
+
+                draft, plan, validation = revised, candidate, candidate_validation
+                self.plans.save(plan)
+                requirements = watch.time(
+                    "requirement_verification", lambda: self.execution.check_requirements(plan)
+                )
+
+            # Whatever arithmetic could not settle gets a labelled semantic pass.
+            if requirements.unverifiable and self.settings.semantic_requirement_review:
+                requirements = watch.time(
+                    "requirement_semantic_review",
+                    lambda: semantic_review(self.planner.client, plan, requirements),
+                )
+                self.execution.save_requirement_report(plan, requirements)
+
+        watch.timings["mcp_tool_execution"] = sum(
+            int(call.get("duration_ms", 0)) for call in stats.get("trace", [])
+        )
+
+        return PlanningOutcome(
+            plan=plan,
+            validation=validation,
+            requirements=requirements,
+            warnings=warnings,
+            clarification_rounds=rounds,
+            correction_rounds=corrections,
+            timings_ms=watch.timings,
+        )
+
+    @staticmethod
+    def _merge_stats(stats: dict, extra: dict) -> None:
+        stats["tool_calls"] = stats.get("tool_calls", 0) + extra.get("tool_calls", 0)
+        stats["planning_rounds"] = stats.get("planning_rounds", 1) + 1
+        stats["trace"] = stats.get("trace", []) + extra.get("trace", [])
+        stats["planning_duration_s"] = round(
+            float(stats.get("planning_duration_s") or 0)
+            + float(extra.get("planning_duration_s") or 0), 2
+        )
+        for key in ("prompt_tokens", "completion_tokens", "cached_tokens", "api_calls"):
+            if key in extra:
+                stats[key] = extra[key]
+        if "estimated_cost_usd" in extra:
+            stats["estimated_cost_usd"] = extra["estimated_cost_usd"]
+
+    # -- planning + execution ---------------------------------------------- #
+
+    def run(
+        self,
+        prompt: str,
+        input_files: list[str],
+        *,
+        job_id: str | None = None,
+        drawing_name: str | None = None,
+        dry_run: bool = False,
+        approve: ApprovalCallback | None = None,
+        auto_approve: bool = False,
+        on_clarification: ClarificationCallback | None = None,
+    ) -> tuple[DrawingPlan, ExecutionReport]:
+        outcome = self.plan(
+            prompt,
+            input_files,
+            job_id=job_id,
+            drawing_name=drawing_name,
+            on_clarification=on_clarification,
+        )
+        plan, validation = outcome.plan, outcome.validation
+
+        if not validation.passed:
+            raise CadAutomationError(
+                f"{len(validation.errors)} validation error(s) remain after revision; "
+                "nothing was drawn.",
+                details={
+                    "job_id": plan.job_id,
+                    "problems": [f"[{i.code}] {i.message}" for i in validation.errors[:20]],
+                },
+            )
+
+        import time as _time
+
+        wait_started = _time.perf_counter()
+        if auto_approve:
+            approved, source = True, "cli_flag"
+        elif approve is not None:
+            approved, source = approve(plan, validation, outcome.requirements), "cli_interactive"
+        else:
+            approved, source = False, "cli_interactive"
+        outcome.timings_ms["approval_wait"] = int((_time.perf_counter() - wait_started) * 1000)
+
+        if not approved:
+            self.plans.record_approval(
+                plan, False, source=source, validation=validation,
+                requirements_passed=outcome.requirements.passed if outcome.requirements else None,
+            )
+            raise ApprovalRejectedError(
+                "The plan was not approved; nothing was drawn.", details={"job_id": plan.job_id}
+            )
+
+        report = self.execution.execute(
+            plan,
+            dry_run=dry_run,
+            grant_approval=source,
+            requirement_report=outcome.requirements,
+            timings=outcome.timings_ms,
+        )
+        return plan, report
+
+    # -- helpers ------------------------------------------------------------ #
+
+    def _finalise(
+        self,
+        job_id: str,
+        prompt: str,
+        draft: PlanDraft,
+        stats: dict,
+        drawing_name: str | None,
+    ) -> DrawingPlan:
+        """Attach the fields the application owns, not the model."""
+        name = drawing_name or draft.drawing_name
+        safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in name).strip("-")[:40]
+        return DrawingPlan(
+            job_id=job_id,
+            drawing_name=name,
+            units=draft.units,
+            standards_version=VERSIONS["standards"],
+            source_files=draft.source_files,
+            datasets=draft.datasets or self.datasets.names(job_id),
+            requirements=draft.requirements,
+            operations=draft.operations,
+            missing_information=draft.missing_information,
+            assumptions=draft.assumptions,
+            requires_clarification=draft.requires_clarification,
+            clarification_questions=draft.clarification_questions,
+            user_prompt=prompt,
+            planner=PlannerInfo(
+                mode="openai",
+                model=stats.get("model"),
+                prompt_version=stats.get("prompt_version", VERSIONS["prompt"]),
+                tool_schema_version=stats.get("tool_schema_version", VERSIONS["tool_schema"]),
+                tool_calls=int(stats.get("tool_calls", 0)),
+                planning_rounds=int(stats.get("planning_rounds", 1)),
+                prompt_tokens=int(stats.get("prompt_tokens", 0)),
+                completion_tokens=int(stats.get("completion_tokens", 0)),
+                estimated_cost_usd=float(stats.get("estimated_cost_usd", 0.0)),
+            ),
+            output=PlanOutput(dwg_name=f"{safe or 'drawing'}-{job_id}.dwg"),
+        )
+
+    def _snapshot_inputs(self, job_dir: Path, prompt: str, input_files: list[str]) -> None:
+        (job_dir / "user_requirements.json").write_text(
+            json.dumps(
+                {
+                    "prompt": prompt,
+                    "input_files": [str(f) for f in input_files],
+                    "requested_at": datetime.now(timezone.utc).isoformat(),
+                    "versions": VERSIONS,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        snapshot = []
+        for path in input_files:
+            file = Path(path)
+            snapshot.append(
+                {
+                    "path": str(file.resolve()),
+                    "name": file.name,
+                    "size_bytes": file.stat().st_size if file.is_file() else None,
+                    "modified": (
+                        datetime.fromtimestamp(file.stat().st_mtime, timezone.utc).isoformat()
+                        if file.is_file()
+                        else None
+                    ),
+                }
+            )
+        (job_dir / "input_snapshot.json").write_text(
+            json.dumps({"files": snapshot}, indent=2), encoding="utf-8"
+        )
+
+    def _write_trace(self, job_dir: Path, stats: dict) -> None:
+        (job_dir / "ai_tool_trace.json").write_text(
+            json.dumps(
+                {
+                    "model": stats.get("model"),
+                    "prompt_version": stats.get("prompt_version"),
+                    "tool_schema_version": stats.get("tool_schema_version"),
+                    "tool_calls": stats.get("tool_calls"),
+                    "planning_rounds": stats.get("planning_rounds"),
+                    "planning_duration_s": stats.get("planning_duration_s"),
+                    "api_calls": stats.get("api_calls"),
+                    "prompt_tokens": stats.get("prompt_tokens"),
+                    "cached_tokens": stats.get("cached_tokens"),
+                    "completion_tokens": stats.get("completion_tokens"),
+                    "estimated_cost_usd": stats.get("estimated_cost_usd"),
+                    "calls": stats.get("trace", []),
+                },
+                indent=2,
+                default=str,
+            ),
+            encoding="utf-8",
+        )
