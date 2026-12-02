@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from domain.exceptions import PlanExpansionError
 from domain.geometry import rectangle_from_corners, rectangle_vertices
+from domain.tables import build_table_layout
 from domain.models import (
     DrawingPlan,
     ExecutionProgram,
@@ -202,6 +203,84 @@ def expand_plan(
                         "fields": {"x": op.x_field, "y": op.y_field, "text": op.text_field},
                         "values": {"x": x, "y": y, "text": str(text)},
                         "method": f"position + offset(dx={op.dx:g}, dy={op.dy:g})",
+                    },
+                )
+
+        elif kind == "draw_table_from_data":
+            dataset = dataset_for(op.dataset, op.id)
+            records = dataset.records[: op.max_rows] if op.max_rows else dataset.records
+            text_layer = op.layer_text or op.layer
+            title_layer = op.layer_title or text_layer
+
+            try:
+                layout = build_table_layout(
+                    origin=(op.origin[0], op.origin[1]),
+                    columns=[c.model_dump() for c in op.columns],
+                    records=records,
+                    row_height=op.row_height,
+                    header_height=op.header_height or op.row_height,
+                    text_height=op.text_height,
+                    cell_padding=op.cell_padding,
+                    show_row_separators=op.show_row_separators,
+                    show_column_separators=op.show_column_separators,
+                    show_outer_border=op.show_outer_border,
+                    title=op.title,
+                    subtitle=op.subtitle,
+                    title_height=op.title_height,
+                )
+            except ValueError as exc:
+                raise PlanExpansionError(
+                    f"operation {op.id}: {exc}", details={"operation": op.id}
+                ) from exc
+
+            table_provenance = {
+                "dataset": op.dataset,
+                "source_file": dataset.source_file,
+                "sheet": dataset.sheet,
+                "method": "build_table_layout",
+            }
+
+            for x_start, x_end, y in layout.horizontal_lines:
+                emit(op.id, "draw_line", op.layer,
+                     {"start": [x_start, y], "end": [x_end, y]},
+                     derivation={**table_provenance, "part": "horizontal_rule"})
+            for x, y_start, y_end in layout.vertical_lines:
+                emit(op.id, "draw_line", op.layer,
+                     {"start": [x, y_start], "end": [x, y_end]},
+                     derivation={**table_provenance, "part": "vertical_rule"})
+
+            for placement in layout.texts:
+                layer = title_layer if placement.kind in ("title", "subtitle") else text_layer
+                height = (
+                    (op.title_height or op.text_height * 1.6)
+                    if placement.kind in ("title", "subtitle")
+                    else op.text_height
+                )
+                if not placement.text:
+                    # An empty source value draws nothing. It is recorded in the
+                    # table integrity check rather than filled in with a guess.
+                    continue
+                emit(
+                    op.id, "add_text", layer,
+                    {
+                        "position": [placement.x, placement.y],
+                        "text": placement.text,
+                        "height": height,
+                        "rotation": 0.0,
+                        "justify": placement.align,
+                        "width_factor": placement.width_factor,
+                    },
+                    row=placement.source_row,
+                    derivation={
+                        **table_provenance,
+                        "part": placement.kind,
+                        "column_index": placement.column_index,
+                        "row_index": placement.row_index,
+                        "source_row": placement.source_row,
+                        "field": placement.field,
+                        "value": placement.text,
+                        "overflows_column": placement.overflows,
+                        "cell_bounds": placement.bounds,
                     },
                 )
 

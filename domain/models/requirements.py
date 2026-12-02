@@ -64,6 +64,24 @@ class CoverageSpec(BaseModel):
     )
 
 
+class TableRequirement(BaseModel):
+    """Requested table content, checked against the expanded drawing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset: str
+    fields: list[str] = Field(min_length=1, description="Requested fields in display order.")
+    headings: list[str] | None = None
+    title: str | None = None
+    subtitle: str | None = None
+    allow_subset: bool = Field(default=False, description="The user explicitly requested a subset.")
+    origin: tuple[float, float] | None = None
+    column_widths: list[float] | None = None
+    row_height: float | None = Field(default=None, gt=0)
+    text_height: float | None = Field(default=None, gt=0)
+    full_grid: bool = False
+
+
 class Requirement(BaseModel):
     """One thing the user asked for, stated atomically."""
 
@@ -74,6 +92,7 @@ class Requirement(BaseModel):
     kind: RequirementKind = "other"
     origin: Literal["prompt", "input_file", "standard"] = "prompt"
     mandatory: bool = True
+    table: TableRequirement | None = None
     coverage: CoverageSpec | None = Field(
         default=None,
         description=(
@@ -113,9 +132,14 @@ class RequirementReport(BaseModel):
     deterministic_only: bool = Field(
         default=True, description="False once an AI-assisted pass has contributed."
     )
+    semantic_context: dict[str, str | None] | None = None
     coverage: list[RequirementCoverage] = Field(default_factory=list)
     unmapped_operations: list[str] = Field(default_factory=list)
     contradictions: list[str] = Field(default_factory=list)
+    #: Per-table cell-level findings. Entity counts cannot show that a table
+    #: holds the right values in the right places, so tables are checked
+    #: against their source records directly.
+    table_integrity: list[dict] = Field(default_factory=list)
 
     @property
     def satisfied(self) -> list[RequirementCoverage]:

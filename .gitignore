@@ -35,3 +35,4 @@ autolisp/_run/
 *.bak
 *.sv$
 *.err
+sample-inputs

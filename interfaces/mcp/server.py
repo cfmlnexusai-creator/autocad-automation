@@ -33,13 +33,13 @@ Planning a drawing:
    assumed, so read the column profiles rather than guessing from names.
 2. get_normalized_data -- give a column mapping and get a named dataset back.
    Python reads the values; your mapping decides what they mean.
+   Use transform_normalized_data for registered deterministic derivations.
 3. get_supported_operations -- the CAD vocabulary and its JSON schemas.
 4. calculate_* -- do geometry here, not in your head.
 5. validate_drawing_plan -- check a draft before submitting it.
 
-Operations ending in `_from_data` take a dataset name and field names instead
-of coordinates. Python expands them row by row, so one operation draws every
-column or every hole, with the client's own values.
+Data-driven operations take dataset field names. Use draw_table_from_data
+for tabular values; it derives all presentation coordinates from the layout.
 
 Never invent a dimension you were not given. Say so in missing_information and
 set requires_clarification instead.

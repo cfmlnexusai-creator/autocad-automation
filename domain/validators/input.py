@@ -50,11 +50,14 @@ def validate_dataset(dataset: NormalizedDataset) -> ValidationReport:
             )
         )
 
-    numeric_fields = [f.field for f in dataset.fields if f.kind == "number"]
+    numeric_fields = [f for f in dataset.fields if f.kind == "number"]
     for index, record in enumerate(dataset.records):
-        for field in numeric_fields:
+        for mapping in numeric_fields:
+            field = mapping.field
             value = record.get(field)
             if value is None:
+                if mapping.nullable:
+                    continue
                 issues.append(
                     ValidationIssue(
                         severity="error", code="MISSING_VALUE",
@@ -99,7 +102,9 @@ def validate_dataset(dataset: NormalizedDataset) -> ValidationReport:
         )
 
     for mapping in dataset.fields:
-        if mapping.source_header is None and mapping.source_column_index is None:
+        if (mapping.source_header is None and mapping.source_column_index is None
+                and mapping.field not in dataset.presentation_fields
+                and not any(step.get("output") == mapping.field for step in dataset.transformations)):
             issues.append(
                 ValidationIssue(
                     severity="error", code="AMBIGUOUS_MAPPING",

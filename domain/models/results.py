@@ -11,12 +11,51 @@ from domain.models.common import RESULT_SCHEMA_VERSION
 
 
 class ValidationIssue(BaseModel):
+    """One problem with a plan.
+
+    The structured fields exist so a correction round can be told exactly what
+    to change -- which operation, which parameter, what was referenced and what
+    was actually available. A flat sentence left the planner repeating the same
+    invalid field names.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     severity: Literal["error", "warning"]
     code: str
     message: str
     operation_id: str | None = None
+    operation_type: str | None = None
+    parameter: str | None = None
+    dataset: str | None = None
+    available_fields: list[str] = Field(default_factory=list)
+    expected: str | None = None
+    category: Literal[
+        "invalid_plan",
+        "unsupported_capability",
+        "missing_engineering_input",
+        "invalid_source_data",
+        "requirement_completeness",
+    ] = "invalid_plan"
+
+    def as_feedback_line(self) -> str:
+        parts = [f"[{self.code}]"]
+        if self.operation_id:
+            parts.append(f"operation {self.operation_id}")
+        if self.operation_type:
+            parts.append(f"({self.operation_type})")
+        if self.parameter:
+            parts.append(f"parameter {self.parameter}")
+        head = " ".join(parts)
+        detail = self.message
+        if self.dataset and self.available_fields:
+            detail += (
+                f" Dataset {self.dataset!r} has exactly these fields: "
+                f"{sorted(self.available_fields)}."
+            )
+        if self.expected:
+            detail += f" Expected: {self.expected}."
+        return f"- {head}: {detail}"
 
 
 class ValidationReport(BaseModel):
@@ -37,13 +76,21 @@ class ValidationReport(BaseModel):
         return [i for i in self.issues if i.severity == "warning"]
 
     def as_feedback(self) -> str:
-        """Rendered for the AI when a plan has to be revised."""
-        return "\n".join(
-            f"- [{i.severity}] {i.code}"
-            + (f" ({i.operation_id})" if i.operation_id else "")
-            + f": {i.message}"
-            for i in self.issues
-        )
+        """Rendered for the AI when a plan has to be revised.
+
+        Errors only: warnings do not block execution, and including them
+        invites the planner to churn on cosmetic points instead of fixing what
+        actually failed.
+        """
+        lines = [i.as_feedback_line() for i in self.errors]
+        categories = sorted({i.category for i in self.errors})
+        if categories:
+            lines.append(f"\nProblem categories: {', '.join(categories)}.")
+        return "\n".join(lines)
+
+    def signature(self) -> frozenset[tuple[str, str | None, str | None]]:
+        """Identity of this failure, for detecting a correction making no progress."""
+        return frozenset((i.code, i.operation_id, i.parameter) for i in self.errors)
 
 
 class EntityEcho(BaseModel):

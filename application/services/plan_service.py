@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import getpass
+import hashlib
 import json
 from pathlib import Path
 
 from application.services.dataset_service import DatasetStore
 from config.settings import Settings
 from domain.exceptions import ApprovalRejectedError, DrawingValidationError
-from domain.models import Approval, ApprovalSource, DrawingPlan, ValidationReport, utc_now
+from domain.models import (
+    Approval, ApprovalSource, DrawingPlan, ExecutionProgram, NormalizedDataset,
+    ValidationReport, utc_now,
+)
+from domain.operations import expand_plan
 from domain.validators import validate_plan
 from infrastructure.logging.setup import get_logger
 
@@ -50,8 +55,11 @@ class PlanService:
 
     # -- validation -------------------------------------------------------- #
 
-    def validate(self, plan: DrawingPlan) -> ValidationReport:
-        datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
+    def validate(
+        self, plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None
+    ) -> ValidationReport:
+        if datasets is None:
+            datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
         report = validate_plan(plan, datasets, self.settings.standards())
         path = self.settings.job_dir(plan.job_id) / VALIDATION_FILENAME
         path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
@@ -65,6 +73,44 @@ class PlanService:
 
     # -- approval ----------------------------------------------------------- #
 
+    def context_hashes(
+        self, plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None,
+        program: ExecutionProgram | None = None,
+    ) -> dict[str, str | None]:
+        """Hash everything execution depends on, not just the plan.
+
+        A plan hash alone is not enough: the same plan over edited datasets
+        draws different geometry.
+        """
+        if datasets is None:
+            datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
+        dataset_blob = json.dumps(
+            {name: d.model_dump(mode="json") for name, d in sorted(datasets.items())},
+            sort_keys=True, separators=(",", ":"), default=str,
+        )
+        dataset_hash = hashlib.sha256(dataset_blob.encode("utf-8")).hexdigest()[:32]
+
+        program_hash = None
+        try:
+            if program is None:
+                program = expand_plan(plan, datasets)
+            program_blob = json.dumps(
+                [p.model_dump(mode="json") for p in program.primitives],
+                sort_keys=True, separators=(",", ":"), default=str,
+            )
+            program_hash = hashlib.sha256(program_blob.encode("utf-8")).hexdigest()[:32]
+        except Exception as exc:  # an unexpandable plan fails later, loudly
+            log.warning("could not hash the execution program: %s", exc)
+
+        standards = self.settings.standards()
+        standards_blob = json.dumps(standards, sort_keys=True, separators=(",", ":"))
+        return {
+            "dataset_hash": dataset_hash,
+            "program_hash": program_hash,
+            "standards_version": str(standards.get("version", "")) or None,
+            "standards_hash": hashlib.sha256(standards_blob.encode("utf-8")).hexdigest()[:32],
+        }
+
     def record_approval(
         self,
         plan: DrawingPlan,
@@ -74,6 +120,7 @@ class PlanService:
         validation: ValidationReport,
         requirements_passed: bool | None = None,
         note: str | None = None,
+        context: dict[str, str | None] | None = None,
     ) -> Approval:
         """Write the trusted approval record.
 
@@ -84,6 +131,7 @@ class PlanService:
         approval = Approval(
             job_id=plan.job_id,
             plan_hash=plan.plan_hash(),
+            **(context if context is not None else self.context_hashes(plan)),
             approved=approved,
             validation_passed=validation.passed,
             validation_hash=validation.plan_hash,
@@ -100,7 +148,10 @@ class PlanService:
         )
         return approval
 
-    def check_approval(self, plan: DrawingPlan, max_age_s: float | None = None) -> Approval:
+    def check_approval(
+        self, plan: DrawingPlan, max_age_s: float | None = None,
+        *, context: dict[str, str | None] | None = None,
+    ) -> Approval:
         """Authorise execution, or refuse with the reason.
 
         Every one of these must hold, or nothing is drawn: the record exists, it
@@ -153,6 +204,27 @@ class PlanService:
                 "The approval was recorded against a plan that failed validation.",
                 details={"job_id": job_id},
             )
+
+        # The plan can be unchanged while the data under it is not.
+        current = context if context is not None else self.context_hashes(plan)
+        for field, label in (
+            ("dataset_hash", "normalised datasets"),
+            ("program_hash", "expanded execution program"),
+            ("standards_version", "drawing standards"),
+            ("standards_hash", "drawing standards contents"),
+        ):
+            approved_value = getattr(approval, field)
+            if approved_value is None or approved_value != current[field]:
+                raise ApprovalRejectedError(
+                    f"The {label} changed after this plan was approved. Review and "
+                    "approve it again.",
+                    details={
+                        "job_id": job_id,
+                        "field": field,
+                        "approved": approved_value,
+                        "current": current[field],
+                    },
+                )
 
         age = (utc_now() - approval.approved_at).total_seconds()
         limit = self.settings.approval_max_age_s if max_age_s is None else max_age_s

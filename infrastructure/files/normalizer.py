@@ -47,21 +47,27 @@ def normalize(
 
     kinds = {f.field: f.kind for f in fields}
     scales = {f.field: f.scale for f in fields}
+    nullable = {f.field for f in fields if f.nullable}
 
     start = first_data_row or (header_row + 1)
     records: list[dict[str, Any]] = []
     skipped: list[SkippedRow] = []
+    excluded: list[int] = []
 
     for offset, row in enumerate(rows[start - 1 :], start=start):
-        if max_rows and len(records) >= max_rows:
-            break
         if row_is_blank(row):
+            continue
+        if max_rows is not None and len(records) >= max_rows:
+            excluded.append(offset)
             continue
 
         record: dict[str, Any] = {"source_row": offset}
         problem: SkippedRow | None = None
         for field, index in indices.items():
             raw = row[index] if index < len(row) else None
+            if field in nullable and is_blank(raw):
+                record[field] = None
+                continue
             if kinds[field] == "number":
                 value = as_number(raw)
                 if value is None:
@@ -129,4 +135,5 @@ def normalize(
         skipped=skipped[:200],
         duplicate_identifiers=duplicates,
         conversions=conversions,
+        excluded_source_rows=excluded,
     )

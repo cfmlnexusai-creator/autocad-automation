@@ -8,7 +8,7 @@
         ((= j "right") 2)
         (t 1)))
 
-(defun ai:add-text (pt txt height rotation justify lay / bad e ed code)
+(defun ai:add-text (pt txt height rotation justify width-factor lay / bad e ed code lo hi)
   (setq code (ai:justify-code (if justify justify "center")))
   (cond
     ((setq bad (ai:check-layer lay)) bad)
@@ -19,6 +19,7 @@
                          (cons 8 lay)
                          (cons 10 (ai:p3 pt))
                          (cons 40 (float height))
+                         (cons 41 (float (if width-factor width-factor 1.0)))
                          (cons 1 txt)
                          (cons 50 (ai:deg->rad (if rotation rotation 0.0)))
                          (cons 72 code)
@@ -27,9 +28,13 @@
      (ai:err "entmake TEXT failed"))
     (t
      (setq e (entlast) ed (entget e))
+     (vla-getboundingbox (vlax-ename->vla-object e) 'lo 'hi)
      (list (ai:echo (cdr (assoc 5 ed)) "TEXT" (cdr (assoc 8 ed))
                     (strcat "{\"position\":" (ai:jpt (cdr (assoc 11 ed)))
                             ",\"text\":" (ai:q (cdr (assoc 1 ed)))
                             ",\"height\":" (ai:num (cdr (assoc 40 ed)))
+                            ",\"width_factor\":" (ai:num (cdr (assoc 41 ed)))
+                            ",\"bounds_min\":" (ai:jpt (vlax-safearray->list lo))
+                            ",\"bounds_max\":" (ai:jpt (vlax-safearray->list hi))
                             ",\"rotation\":" (ai:num (ai:rad->deg (cdr (assoc 50 ed))))
                             "}"))))))

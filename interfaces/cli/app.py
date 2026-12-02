@@ -420,6 +420,22 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0 if validation.passed else 2
 
 
+def cmd_inspect_dwg(args: argparse.Namespace) -> int:
+    import json
+
+    from infrastructure.autocad.dwg_inspector import inspect_dwg
+
+    output = Path(args.output)
+    if output.suffix.lower() != ".json" or output.exists():
+        print("Choose a new .json output path.")
+        return 2
+    result = inspect_dwg(Path(args.input), Settings.load())
+    with output.open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, indent=2)
+    print(f"  DWG inspection saved to {output.resolve()}")
+    return 0
+
+
 def cmd_execute(args: argparse.Namespace) -> int:
     settings = Settings.load()
     c = container.build(settings)
@@ -427,6 +443,7 @@ def cmd_execute(args: argparse.Namespace) -> int:
     configure(settings.logs_dir, plan.job_id, settings.log_level)
 
     validation = c.plans.validate(plan)
+    approval_context = c.plans.context_hashes(plan) if validation.passed else None
     requirements = c.execution.check_requirements(plan) if validation.passed else None
     approved = True if args.yes else ask_approval(plan, validation, requirements)
 
@@ -442,7 +459,7 @@ def cmd_execute(args: argparse.Namespace) -> int:
         plan,
         dry_run=args.dry_run,
         grant_approval="cli_flag" if args.yes else "cli_interactive",
-        requirement_report=requirements,
+        approval_context=approval_context,
     )
     print_report(report)
     print_requirements(requirements)
@@ -583,6 +600,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_validate = sub.add_parser("validate", help="validate a saved plan; no AI, no AutoCAD")
     p_validate.add_argument("--plan", required=True)
     p_validate.set_defaults(func=cmd_validate)
+
+    p_inspect = sub.add_parser("inspect-dwg", help="export native DWG entities read-only")
+    p_inspect.add_argument("--input", required=True)
+    p_inspect.add_argument("--output", required=True)
+    p_inspect.set_defaults(func=cmd_inspect_dwg)
 
     p_execute = sub.add_parser("execute", help="replay a saved plan; no AI")
     p_execute.add_argument("--plan", required=True)

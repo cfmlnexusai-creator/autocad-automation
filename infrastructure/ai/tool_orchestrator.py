@@ -172,6 +172,7 @@ class ToolOrchestrator:
         tool_defs += extra_tool_defs or []
         known = {d["function"]["name"] for d in tool_defs}
         calls_made = 0
+        rejected_submissions: set[str] = set()
 
         while calls_made < self.max_tool_calls:
             turn = self.client.chat(messages, tools=tool_defs)
@@ -197,6 +198,13 @@ class ToolOrchestrator:
                         self.trace.record(name, arguments, payload if finished else payload, ms, False)
                         if finished:
                             return ("submitted", payload, messages)
+                        signature = json.dumps(payload, sort_keys=True, default=str)
+                        if signature in rejected_submissions:
+                            raise ToolOrchestrationError(
+                                "The planner repeated a rejected submission without resolving "
+                                "its validation errors.", details={"feedback": payload},
+                            )
+                        rejected_submissions.add(signature)
                         result = payload
                     elif name not in known:
                         result = {
@@ -247,14 +255,29 @@ class ToolOrchestrator:
                         result = self.mcp.call(name, arguments)
 
                 ms = int((time.perf_counter() - started) * 1000)
-                if name not in terminal_tools:
-                    self.trace.record(name, arguments, result, ms, False)
-
                 text = json.dumps(result, default=str)
                 truncated = len(text) > MAX_RESULT_CHARS
                 if truncated:
-                    text = text[:MAX_RESULT_CHARS] + '..."TRUNCATED"'
+                    compact = {
+                        "truncated": True,
+                        "hint": "Request a single operation or a smaller input range.",
+                    }
+                    if isinstance(result, dict):
+                        dataset = result.get("dataset")
+                        if isinstance(dataset, dict):
+                            compact["dataset"] = {
+                                key: dataset[key] for key in ("name", "fields", "record_count")
+                                if key in dataset
+                            }
+                        for key in ("operations", "rules", "not_implemented"):
+                            if key in result:
+                                compact[key] = result[key]
+                    if len(json.dumps(compact)) > MAX_RESULT_CHARS:
+                        compact.pop("operations", None)
+                    text = json.dumps(compact)
                     log.warning("truncated result of %s (%d chars)", name, len(text))
+                if name not in terminal_tools:
+                    self.trace.record(name, arguments, result, ms, truncated)
 
                 messages.append(
                     {"role": "tool", "tool_call_id": call.id, "name": name, "content": text}

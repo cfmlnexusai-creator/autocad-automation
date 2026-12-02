@@ -85,6 +85,10 @@ def _compare_geometry(
             problems.append(f"text {params['text']!r} != {geometry.get('text')!r}")
         if not _close(params["height"], geometry.get("height", -1), tolerance):
             problems.append(f"height {params['height']} != {geometry.get('height')}")
+        if "width_factor" in params and not _close(
+            params["width_factor"], geometry.get("width_factor", -1), tolerance
+        ):
+            problems.append(f"text width factor differs from {params['width_factor']}")
 
     elif kind == "add_dimension":
         # The extension line origins are what the dimension actually measures
@@ -169,6 +173,14 @@ def verify(
         problems = _compare_geometry(
             primitive.kind, primitive.params, entity.geometry, tolerance
         )
+        bounds = (primitive.derivation or {}).get("cell_bounds")
+        if bounds and method == "autocad_readback":
+            lo = entity.geometry.get("bounds_min")
+            hi = entity.geometry.get("bounds_max")
+            if (lo is None or hi is None or lo[0] < bounds[0] - tolerance
+                    or lo[1] < bounds[1] - tolerance or hi[0] > bounds[2] + tolerance
+                    or hi[1] > bounds[3] + tolerance):
+                problems.append(f"text bounds {lo} to {hi} exceed cell {bounds}")
         checked += 1
         if problems:
             geometry_mismatches.append(

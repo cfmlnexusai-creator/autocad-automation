@@ -20,6 +20,7 @@ from domain.models.input import (
     SkippedRow,
 )
 from domain.models.operations import (
+    COLUMNAR_OPERATIONS,
     DATA_DRIVEN_OPERATIONS,
     OPERATION_TYPES,
     SUPPORTED_OPERATIONS,
@@ -35,7 +36,9 @@ from domain.models.operations import (
     DrawPolyline,
     DrawRectangle,
     DrawRectanglesFromData,
+    DrawTableFromData,
     Operation,
+    TableColumn,
     operation_schemas,
 )
 from domain.models.requirements import (
@@ -86,6 +89,7 @@ __all__ = [
     "NormalizedDataset",
     "SheetInspection",
     "SkippedRow",
+    "COLUMNAR_OPERATIONS",
     "DATA_DRIVEN_OPERATIONS",
     "OPERATION_TYPES",
     "SUPPORTED_OPERATIONS",
@@ -101,6 +105,8 @@ __all__ = [
     "DrawPolyline",
     "DrawRectangle",
     "DrawRectanglesFromData",
+    "DrawTableFromData",
+    "TableColumn",
     "Operation",
     "operation_schemas",
     "Approval",

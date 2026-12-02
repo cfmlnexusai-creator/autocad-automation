@@ -177,7 +177,11 @@ class AutoCadAdapter:
             ),
         )
 
-        saved = phase("dwg_saving", lambda: self.documents.save(working, work / dwg_name))
+        destination = work / dwg_name
+        if not verification.passed or any(result.status != "success" for result in results):
+            destination = work / "unverified" / dwg_name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        saved = phase("dwg_saving", lambda: self.documents.save(working, destination))
         if self.settings.autocad_close_after_save:
             phase("close_document", lambda: self.documents.close(working))
 
@@ -331,6 +335,7 @@ def _echo_geometry(kind: str, params: dict) -> dict:
             "text": params["text"],
             "height": params["height"],
             "rotation": params.get("rotation", 0.0),
+            "width_factor": params.get("width_factor", 1.0),
         }
     if kind == "add_dimension":
         import math

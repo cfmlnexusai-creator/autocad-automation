@@ -16,6 +16,7 @@ PLANNING_SAFE_TOOLS: frozenset[str] = frozenset(
         "inspect_sheet",
         "read_sheet_range",
         "get_normalized_data",
+        "transform_normalized_data",
         # geometry calculation
         "calculate_distance",
         "calculate_midpoint",

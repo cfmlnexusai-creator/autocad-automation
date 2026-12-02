@@ -158,7 +158,11 @@ class DrawingWorkflow:
         validation = watch.time("plan_validation", lambda: self.plans.validate(plan))
 
         if not validation.passed:
-            log.warning("plan failed validation; asking the planner to revise it once")
+            previous_signature = validation.signature()
+            log.warning(
+                "plan failed validation (%d error(s)); asking the planner to revise it",
+                len(validation.errors),
+            )
             revised, revise_stats = watch.time(
                 "ai_planning",
                 lambda: self.planner.revise(
@@ -173,6 +177,24 @@ class DrawingWorkflow:
             self.plans.save(plan)
             validation = watch.time("plan_validation", lambda: self.plans.validate(plan))
 
+            # A revision that returns the same errors is not going to converge.
+            # Stop and name the underlying problem rather than paying for more
+            # rounds of the same mistake.
+            if not validation.passed and validation.signature() == previous_signature:
+                raise CadAutomationError(
+                    "The planner returned the same validation errors after being "
+                    "corrected; it is not making progress. This usually means the "
+                    "request needs a CAD capability the engine does not have, or "
+                    "source data that is not present.",
+                    details={
+                        "job_id": job_id,
+                        "repeated_errors": [
+                            i.as_feedback_line() for i in validation.errors[:10]
+                        ],
+                        "categories": sorted({i.category for i in validation.errors}),
+                    },
+                )
+
         # --- requirement completeness, with bounded AI correction --------- #
         requirements = None
         corrections = 0
@@ -181,10 +203,22 @@ class DrawingWorkflow:
                 "requirement_verification", lambda: self.execution.check_requirements(plan)
             )
 
+            previous_gaps: frozenset | None = None
             while (
                 not requirements.passed
+                and (requirements.gaps or requirements.contradictions)
                 and corrections < self.settings.max_requirement_corrections
             ):
+                gap_signature = frozenset(
+                    (c.requirement_id, c.status) for c in requirements.gaps
+                ) | frozenset(requirements.contradictions)
+                if previous_gaps is not None and gap_signature == previous_gaps:
+                    log.warning(
+                        "requirement correction is not converging; stopping after "
+                        "%d round(s)", corrections
+                    )
+                    break
+                previous_gaps = gap_signature
                 corrections += 1
                 log.warning(
                     "plan is valid but incomplete (round %d): %s",
@@ -215,10 +249,12 @@ class DrawingWorkflow:
 
             # Whatever arithmetic could not settle gets a labelled semantic pass.
             if requirements.unverifiable and self.settings.semantic_requirement_review:
+                reviewed_context = self.plans.context_hashes(plan)
                 requirements = watch.time(
                     "requirement_semantic_review",
                     lambda: semantic_review(self.planner.client, plan, requirements),
                 )
+                requirements.semantic_context = reviewed_context
                 self.execution.save_requirement_report(plan, requirements)
 
         watch.timings["mcp_tool_execution"] = sum(
@@ -286,6 +322,7 @@ class DrawingWorkflow:
         import time as _time
 
         wait_started = _time.perf_counter()
+        approval_context = self.plans.context_hashes(plan)
         if auto_approve:
             approved, source = True, "cli_flag"
         elif approve is not None:
@@ -307,7 +344,7 @@ class DrawingWorkflow:
             plan,
             dry_run=dry_run,
             grant_approval=source,
-            requirement_report=outcome.requirements,
+            approval_context=approval_context,
             timings=outcome.timings_ms,
         )
         return plan, report

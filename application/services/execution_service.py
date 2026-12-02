@@ -22,6 +22,7 @@ from application.services.dataset_service import DatasetStore
 from application.services.plan_service import PlanService
 from config.settings import VERSIONS, Settings
 from domain.exceptions import (
+    ApprovalRejectedError,
     CadAutomationError,
     DrawingValidationError,
     UncertainCompletionError,
@@ -31,12 +32,14 @@ from domain.models import (
     DrawingPlan,
     ExecutionProgram,
     ExecutionReport,
+    NormalizedDataset,
     RequirementReport,
     ValidationReport,
     utc_now,
 )
 from domain.operations import expand_plan
 from domain.validators import verify_requirements
+from domain.validators.requirements import merge_semantic_review
 from infrastructure.autocad.adapter import AutoCadAdapter, DryRunAdapter
 from infrastructure.logging.setup import get_logger
 
@@ -58,8 +61,11 @@ class ExecutionService:
     def validate(self, plan: DrawingPlan) -> ValidationReport:
         return self.plans.validate(plan)
 
-    def expand(self, plan: DrawingPlan) -> ExecutionProgram:
-        datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
+    def expand(
+        self, plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None
+    ) -> ExecutionProgram:
+        if datasets is None:
+            datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
         program = expand_plan(plan, datasets)
         path = self.settings.job_dir(plan.job_id) / PROGRAM_FILENAME
         path.write_text(program.model_dump_json(indent=2), encoding="utf-8")
@@ -70,13 +76,28 @@ class ExecutionService:
         return program
 
     def check_requirements(
-        self, plan: DrawingPlan, program: ExecutionProgram | None = None
+        self, plan: DrawingPlan, program: ExecutionProgram | None = None,
+        datasets: dict[str, NormalizedDataset] | None = None,
     ) -> RequirementReport:
         """Deterministic requirement completeness, saved to the job directory."""
-        datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
+        if datasets is None:
+            datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
         program = program or expand_plan(plan, datasets)
         report = verify_requirements(plan, program, datasets)
         path = self.settings.job_dir(plan.job_id) / REQUIREMENTS_FILENAME
+        if report.unverifiable and path.is_file():
+            try:
+                previous = RequirementReport.model_validate_json(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                previous = None
+            if (previous is not None and not previous.deterministic_only
+                    and previous.job_id == plan.job_id and previous.plan_hash == plan.plan_hash()
+                    and previous.semantic_context == self.plans.context_hashes(plan, datasets, program)):
+                report = merge_semantic_review(report, {
+                    item.requirement_id: {"status": item.status, "reason": item.note}
+                    for item in previous.coverage if item.method == "ai_assisted"
+                })
+                report.semantic_context = previous.semantic_context
         path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
         counts = report.counts()
         log.info(
@@ -90,6 +111,8 @@ class ExecutionService:
         self, plan: DrawingPlan, report: RequirementReport
     ) -> Path:
         path = self.settings.job_dir(plan.job_id) / REQUIREMENTS_FILENAME
+        if not report.deterministic_only and report.semantic_context is None:
+            report.semantic_context = self.plans.context_hashes(plan)
         path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
         return path
 
@@ -101,7 +124,7 @@ class ExecutionService:
         *,
         dry_run: bool = False,
         grant_approval: ApprovalSource | None = None,
-        requirement_report: RequirementReport | None = None,
+        approval_context: dict[str, str | None] | None = None,
         timings: dict[str, int] | None = None,
     ) -> ExecutionReport:
         """Execute an approved plan.
@@ -117,9 +140,10 @@ class ExecutionService:
         t0 = time.perf_counter()
 
         self.plans.save(plan)
+        datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
 
         t_validate = time.perf_counter()
-        validation = self.plans.validate(plan)
+        validation = self.plans.validate(plan, datasets)
         timings["plan_validation"] = int((time.perf_counter() - t_validate) * 1000)
 
         if not validation.passed:
@@ -137,21 +161,34 @@ class ExecutionService:
             )
 
         t_expand = time.perf_counter()
-        program = self.expand(plan)
+        program = self.expand(plan, datasets)
         timings["plan_expansion"] = int((time.perf_counter() - t_expand) * 1000)
 
         t_req = time.perf_counter()
-        requirements = requirement_report or self.check_requirements(plan, program)
+        requirements = self.check_requirements(plan, program, datasets)
         timings["requirement_verification"] = int((time.perf_counter() - t_req) * 1000)
+        if not dry_run and not requirements.passed:
+            raise DrawingValidationError(
+                "Mandatory drawing requirements remain unresolved; nothing was drawn.",
+                details={"job_id": plan.job_id, "problems": requirements.as_feedback()},
+            )
 
+        context = self.plans.context_hashes(plan, datasets, program)
         if grant_approval is not None:
+            if approval_context is not None and context != approval_context:
+                raise ApprovalRejectedError(
+                    "Drawing data or standards changed after review. Review and approve again.",
+                    details={"job_id": plan.job_id},
+                )
             self.plans.record_approval(
                 plan,
                 True,
                 source=grant_approval,
                 validation=validation,
                 requirements_passed=requirements.passed,
+                context=context,
             )
+        self.plans.check_approval(plan, context=context)
         self.plans.check_approval(plan)
 
         # Execution-critical constraints are re-checked here, immediately before

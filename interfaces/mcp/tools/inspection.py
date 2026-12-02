@@ -6,12 +6,16 @@ without the whole workbook being pushed through the model.
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from application.services.dataset_service import DatasetStore
 from config.settings import Settings
 from domain.exceptions import CadAutomationError
 from domain.models import FieldMapping
+from domain.transformations import Transformation, transform_dataset
 from domain.validators import validate_dataset, validate_input_file
 from infrastructure.files import normalize, reader_for, supported_suffixes
 from infrastructure.files.base import jsonable_rows
@@ -28,6 +32,36 @@ def _fail(exc: CadAutomationError) -> dict[str, Any]:
 
 
 def register(mcp) -> None:
+    @mcp.tool()
+    def transform_normalized_data(
+        job_id: str, source: str, name: str,
+        steps: Annotated[list[Transformation], Field(min_length=1, max_length=12)],
+    ) -> dict[str, Any]:
+        """Save a derived dataset using registered transforms and retained source row IDs.
+
+        Group sorts equal keys together. Distinct retains the first matching row.
+        Index and grid fields are presentation coordinates or labels.
+        """
+        store = DatasetStore(Settings.load().outputs_dir)
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id) or not re.fullmatch(
+                r"[a-z][a-z0-9_]{0,30}", source
+            ):
+                raise ValueError("Invalid job ID or source dataset name.")
+            if name in store.names(job_id):
+                raise ValueError("Choose a new dataset name for the derived dataset.")
+            dataset = transform_dataset(store.load(job_id, source), name, steps)
+            validation = validate_dataset(dataset)
+            if validation.passed:
+                store.save(job_id, dataset)
+            return {"ok": validation.passed, "dataset": dataset.summary(),
+                    "issues": [issue.model_dump() for issue in validation.issues[:10]]}
+        except CadAutomationError as exc:
+            return _fail(exc)
+        except (ValueError, TypeError, OverflowError) as exc:
+            return {"ok": False, "error": {"code": "INVALID_DATA_TRANSFORM",
+                                           "message": str(exc)}}
+
     @mcp.tool()
     def list_input_files() -> dict[str, Any]:
         """List the input files available to draw from, with sizes and formats.

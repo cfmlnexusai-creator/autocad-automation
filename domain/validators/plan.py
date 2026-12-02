@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from domain.models import (
+    COLUMNAR_OPERATIONS,
     DATA_DRIVEN_OPERATIONS,
     DrawingPlan,
     NormalizedDataset,
@@ -43,8 +44,12 @@ CHECKS = [
 ]
 
 
-def _issue(sev: str, code: str, message: str, op_id: str | None = None) -> ValidationIssue:
-    return ValidationIssue(severity=sev, code=code, message=message, operation_id=op_id)
+def _issue(
+    sev: str, code: str, message: str, op_id: str | None = None, **context
+) -> ValidationIssue:
+    return ValidationIssue(
+        severity=sev, code=code, message=message, operation_id=op_id, **context
+    )
 
 
 def _numbers(value: Any):
@@ -83,12 +88,27 @@ def _plan_extent(plan, datasets: dict) -> tuple[float, float, float, float] | No
                     xs.append(float(point[0]))
                     ys.append(float(point[1]))
 
+        if op.type in COLUMNAR_OPERATIONS:
+            # A table's extent comes from its own layout, not from the data:
+            # the dataset holds values, not positions.
+            dataset = datasets.get(op.dataset)
+            rows = len(dataset.records) if dataset else 0
+            if op.max_rows:
+                rows = min(rows, op.max_rows)
+            width = sum(column.width for column in op.columns)
+            height = rows * op.row_height + (op.header_height or op.row_height)
+            xs.extend([op.origin[0], op.origin[0] + width])
+            ys.extend([op.origin[1], op.origin[1] + height])
+            continue
+
         if op.type in DATA_DRIVEN_OPERATIONS:
             dataset = datasets.get(op.dataset)
-            if dataset is None:
+            x_field = getattr(op, "x_field", None)
+            y_field = getattr(op, "y_field", None)
+            if dataset is None or not x_field or not y_field:
                 continue
             for record in dataset.records:
-                x, y = record.get(op.x_field), record.get(op.y_field)
+                x, y = record.get(x_field), record.get(y_field)
                 if isinstance(x, (int, float)) and isinstance(y, (int, float)):
                     xs.append(float(x))
                     ys.append(float(y))
@@ -153,18 +173,16 @@ def validate_plan(
     # --- layers ----------------------------------------------------------- #
     declared = {op.name for op in plan.operations if op.type == "create_layer"}
     for op in plan.operations:
-        layer = getattr(op, "layer", None)
-        if op.type == "create_layer" or layer is None:
+        if op.type == "create_layer":
             continue
-        if layer not in declared:
-            issues.append(
-                _issue(
-                    "error",
-                    "LAYER_NOT_DECLARED",
-                    f"layer {layer!r} is used but never created by a create_layer operation",
-                    op.id,
+        for parameter in ("layer", "layer_text", "layer_title"):
+            layer = getattr(op, parameter, None)
+            if layer and layer not in declared:
+                issues.append(
+                    _issue("error", "LAYER_NOT_DECLARED",
+                           f"layer {layer!r} must be created by a create_layer operation",
+                           op.id, operation_type=op.type, parameter=parameter)
                 )
-            )
 
     bad_chars = set('<>/\\":;?*|,=`')
     for name in declared:
@@ -192,6 +210,8 @@ def validate_plan(
                     "DATASET_MISSING",
                     f"dataset {name!r} was never produced by get_normalized_data",
                     op.id,
+                        operation_type=op.type, parameter="dataset", dataset=name,
+                        expected=f"one of {sorted(datasets)}",
                 )
             )
             continue
@@ -204,10 +224,71 @@ def validate_plan(
                     _issue(
                         "error",
                         "DATASET_FIELD_MISSING",
-                        f"{attr}={field!r} is not in dataset {name!r} (has {sorted(available)})",
+                        f"{attr}={field!r} is not a field of this dataset.",
                         op.id,
+                        operation_type=op.type,
+                        parameter=attr,
+                        dataset=name,
+                        available_fields=sorted(available),
+                        expected=(
+                            "one of the dataset's own fields, or draw_table_from_data "
+                            "if you need positions a schedule does not carry"
+                        ),
                     )
                 )
+            elif field and attr != "text_field" and next(
+                f for f in dataset.fields if f.field == field
+            ).kind != "number":
+                issues.append(_issue(
+                    "error", "DATASET_FIELD_TYPE", f"{field!r} is a text field.", op.id,
+                    operation_type=op.type, parameter=attr, dataset=name,
+                    available_fields=sorted(available), expected="a numeric field",
+                ))
+
+        # A table names its fields per column rather than in *_field attributes.
+        if op.type in COLUMNAR_OPERATIONS:
+            headings = [c.heading for c in op.columns]
+            if len(set(headings)) != len(headings):
+                issues.append(
+                    _issue("error", "DUPLICATE_TABLE_HEADING",
+                           "two columns share a heading", op.id,
+                           operation_type=op.type, parameter="columns")
+                )
+            for index, column in enumerate(op.columns):
+                if column.field not in available:
+                    issues.append(
+                        _issue(
+                            "error",
+                            "DATASET_FIELD_MISSING",
+                            f"column {index} ({column.heading!r}) reads "
+                            f"{column.field!r}, which is not a field of this dataset.",
+                            op.id,
+                            operation_type=op.type,
+                            parameter=f"columns[{index}].field",
+                            dataset=name,
+                            available_fields=sorted(available),
+                            expected="one of the dataset's own fields",
+                        )
+                    )
+            if op.max_rows is not None and op.max_rows < len(dataset.records):
+                issues.append(
+                    _issue(
+                        "warning", "TABLE_ROWS_TRUNCATED",
+                        f"max_rows={op.max_rows} drops "
+                        f"{len(dataset.records) - op.max_rows} of {len(dataset.records)} "
+                        "source records from the drawing",
+                        op.id, operation_type=op.type, parameter="max_rows",
+                        dataset=name, category="invalid_plan",
+                    )
+                )
+            rows = len(dataset.records[:op.max_rows])
+            far_x = op.origin[0] + sum(column.width for column in op.columns)
+            far_y = op.origin[1] + rows * op.row_height + (op.header_height or op.row_height)
+            if max(abs(far_x), abs(far_y)) > MAX_COORDINATE_MM:
+                issues.append(_issue(
+                    "error", "TABLE_OUT_OF_RANGE", "Table extent exceeds drawing bounds.",
+                    op.id, operation_type=op.type, parameter="origin",
+                ))
         if op.type == "draw_circles_from_data" and not (
             op.radius_field or op.diameter_field or op.radius
         ):
@@ -302,7 +383,12 @@ def validate_plan(
     # --- size limits ---------------------------------------------------------- #
     estimated = 0
     for op in plan.operations:
-        if op.type in DATA_DRIVEN_OPERATIONS:
+        if op.type in COLUMNAR_OPERATIONS:
+            dataset = datasets.get(op.dataset)
+            rows = len(dataset.records[:op.max_rows]) if dataset else 0
+            columns = len(op.columns)
+            estimated += (rows + 1) * columns + rows + columns + 5
+        elif op.type in DATA_DRIVEN_OPERATIONS:
             dataset = datasets.get(op.dataset)
             estimated += len(dataset.records) if dataset else 0
         elif op.type != "create_layer":

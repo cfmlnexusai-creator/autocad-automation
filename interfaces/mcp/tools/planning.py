@@ -21,7 +21,7 @@ from domain.models import (
     operation_schemas,
 )
 from domain.operations import expand_plan
-from domain.validators import validate_plan
+from domain.validators import validate_plan, verify_requirements
 from infrastructure.logging.setup import get_logger
 
 log = get_logger("mcp.planning")
@@ -91,6 +91,12 @@ def register(mcp) -> None:
             "operations": [_summarise(name, schemas[name]) for name in SUPPORTED_OPERATIONS],
             "not_implemented": NOT_IMPLEMENTED,
             "how_to_choose": {
+                "the_output_is_a_table_or_schedule": (
+                    "Use draw_table_from_data. One operation draws the whole table: "
+                    "Python computes every border, heading and cell position and "
+                    "copies each value from the dataset. A schedule has no "
+                    "coordinates, so add_texts_from_data cannot be used for it."
+                ),
                 "geometry_is_in_an_input_file": (
                     "Use a *_from_data operation: "
                     f"{', '.join(sorted(DATA_DRIVEN_OPERATIONS))}. One operation draws every "
@@ -150,6 +156,7 @@ def register(mcp) -> None:
             units=draft.units,
             source_files=draft.source_files,
             datasets=draft.datasets,
+            requirements=draft.requirements,
             operations=draft.operations,
             missing_information=draft.missing_information,
             assumptions=draft.assumptions,
@@ -172,11 +179,14 @@ def register(mcp) -> None:
         report = validate_plan(candidate, datasets, settings.standards())
 
         entities = None
+        requirements = None
         if report.passed:
             # Expansion is the real test: it reads every referenced value out of
             # the datasets, so it catches problems schema checks cannot see.
             try:
-                entities = expand_plan(candidate, datasets).expected_entities
+                program = expand_plan(candidate, datasets)
+                entities = program.expected_entities
+                requirements = verify_requirements(candidate, program, datasets)
             except Exception as exc:
                 return {
                     "ok": True,
@@ -191,4 +201,6 @@ def register(mcp) -> None:
             "passed": report.passed,
             "entities_that_would_be_created": entities,
             "issues": [i.model_dump() for i in report.issues[:40]],
+            "requirements_passed": requirements.passed if requirements else None,
+            "requirements_feedback": requirements.as_feedback()[:4000] if requirements else "",
         }

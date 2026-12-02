@@ -14,12 +14,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from application.services.dataset_service import DatasetStore
 from config.settings import VERSIONS, Settings
-from domain.exceptions import AIPlanningError
+from domain.exceptions import AIPlanningError, DatasetError, PlanExpansionError
 from domain.models import (
+    DrawingPlan,
     PlanDraft,
+    PlannerInfo,
+    PlanOutput,
     operation_schemas,
 )
+from domain.operations import expand_plan
+from domain.validators import validate_plan
 from infrastructure.ai.openai_client import OpenAIClient
 from infrastructure.ai.prompts import (
     CLARIFICATION_TEMPLATE,
@@ -153,7 +159,7 @@ class DrawingPlanner:
                     "hint": "Check get_supported_operations for the exact operation schemas.",
                 }
 
-            problems = self._pre_checks(draft)
+            problems = self._pre_checks(draft, job_id)
             if problems:
                 log.warning("rejected submission: %d pre-check problem(s)", len(problems))
                 return False, {
@@ -263,7 +269,7 @@ class DrawingPlanner:
                 return False, {
                     "accepted": False, "reason": "schema_invalid", "errors": str(exc)[:3000]
                 }
-            problems = self._pre_checks(candidate)
+            problems = self._pre_checks(candidate, job_id)
             if problems:
                 return False, {
                     "accepted": False, "reason": "validation_failed", "errors": problems
@@ -311,7 +317,63 @@ class DrawingPlanner:
 
     # -- cheap checks done before the expensive ones ----------------------- #
 
-    def _pre_checks(self, draft: PlanDraft) -> list[str]:
+    def _dataset_fields(self, job_id: str) -> dict[str, list[str]]:
+        """The fields each normalised dataset actually has, for this job."""
+        store = DatasetStore(self.settings.outputs_dir)
+        available: dict[str, list[str]] = {}
+        for name in store.names(job_id):
+            try:
+                available[name] = store.load(job_id, name).field_names
+            except Exception:  # a dataset that will not load is reported elsewhere
+                continue
+        return available
+
+    def _check_field_references(
+        self, draft: PlanDraft, available: dict[str, list[str]]
+    ) -> list[str]:
+        """Reject references to datasets and fields that do not exist.
+
+        Checked here rather than after submission so the model is corrected
+        while the conversation is still cheap, and told what it may use instead
+        of being left to guess again.
+        """
+        problems: list[str] = []
+        for op in draft.operations:
+            dataset_name = getattr(op, "dataset", None)
+            if not dataset_name:
+                continue
+            if dataset_name not in available:
+                problems.append(
+                    f"{op.id}: dataset {dataset_name!r} does not exist. "
+                    f"Datasets created so far: {sorted(available) or 'none'}. "
+                    "Create it with get_normalized_data before referring to it."
+                )
+                continue
+
+            fields = available[dataset_name]
+            referenced: list[tuple[str, str]] = []
+            for attr in (
+                "x_field", "y_field", "width_field", "height_field",
+                "radius_field", "diameter_field", "text_field",
+            ):
+                value = getattr(op, attr, None)
+                if value:
+                    referenced.append((attr, value))
+            for index, column in enumerate(getattr(op, "columns", []) or []):
+                referenced.append((f"columns[{index}].field", column.field))
+
+            for attr, value in referenced:
+                if value not in fields:
+                    problems.append(
+                        f"{op.id}: {attr}={value!r} is not a field of dataset "
+                        f"{dataset_name!r}. Available fields: {sorted(fields)}. "
+                        "Do not invent coordinate fields; a schedule has no "
+                        "coordinates, so use draw_table_from_data, which computes "
+                        "every position itself."
+                    )
+        return problems
+
+    def _pre_checks(self, draft: PlanDraft, job_id: str | None = None) -> list[str]:
         problems: list[str] = []
         supported = set(operation_schemas())
 
@@ -370,4 +432,24 @@ class DrawingPlanner:
                 problems.append(
                     f"{op.id}: dataset {dataset!r} is not listed in the plan's datasets"
                 )
+
+        if job_id:
+            problems += self._check_field_references(draft, self._dataset_fields(job_id))
+        if job_id and not problems:
+            store = DatasetStore(self.settings.outputs_dir)
+            candidate = DrawingPlan(
+                **draft.model_dump(), job_id=job_id,
+                planner=PlannerInfo(prompt_version=PROMPT_VERSION,
+                                    tool_schema_version=VERSIONS["tool_schema"]),
+                output=PlanOutput(dwg_name="preview.dwg"),
+            )
+            try:
+                datasets = store.load_all(job_id, draft.datasets)
+                validation = validate_plan(candidate, datasets, self.settings.standards())
+                problems.extend(issue.as_feedback_line() for issue in validation.errors)
+                if validation.passed:
+                    expand_plan(candidate, datasets)
+            except (DatasetError, PlanExpansionError) as exc:
+                problems.append(f"{exc.code}: {exc.message}")
+
         return problems[:25]

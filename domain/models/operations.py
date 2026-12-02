@@ -132,6 +132,53 @@ class DrawCirclesFromData(BaseOperation):
     radius: float | None = Field(default=None, gt=0, description="Constant radius.")
 
 
+class TableColumn(BaseModel):
+    """One column of a data-driven table."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field: str = Field(description="Dataset field this column displays.")
+    heading: str = Field(min_length=1, max_length=60)
+    width: float = Field(gt=0, description="Column width in drawing units.")
+    align: Justify = "left"
+    heading_width_factor: float = Field(default=1.0, ge=0.5, le=1.0)
+
+
+class DrawTableFromData(BaseOperation):
+    """A whole table as one operation.
+
+    The dataset supplies the values; Python computes every border, every
+    heading position and every cell position. Use this for any schedule or
+    tabular output -- never assemble a table from individual add_text
+    operations, and never expect a schedule dataset to contain coordinates.
+    """
+
+    type: Literal["draw_table_from_data"]
+    dataset: str
+    #: Lower-left corner of the table body.
+    origin: Point
+    columns: list[TableColumn] = Field(min_length=1, max_length=40)
+    row_height: float = Field(gt=0)
+    text_height: float = Field(gt=0)
+    header_height: float | None = Field(default=None, gt=0)
+    cell_padding: float = Field(default=0.0, ge=0)
+    #: Layer for the table rules. Cell and heading text use layer_text.
+    layer: str
+    layer_text: str | None = None
+    layer_title: str | None = None
+    title: str | None = Field(default=None, max_length=120)
+    subtitle: str | None = Field(default=None, max_length=120)
+    title_height: float | None = Field(default=None, gt=0)
+    show_outer_border: bool = True
+    show_row_separators: bool = True
+    show_column_separators: bool = True
+    max_rows: int | None = Field(
+        default=None, gt=0,
+        description="Cap on rows drawn. Omit to include every record; omitting rows "
+                    "from a schedule is normally wrong.",
+    )
+
+
 class AddTextsFromData(BaseOperation):
     type: Literal["add_texts_from_data"]
     layer: str
@@ -158,6 +205,7 @@ Operation = Annotated[
         DrawRectanglesFromData,
         DrawCirclesFromData,
         AddTextsFromData,
+        DrawTableFromData,
     ],
     Field(discriminator="type"),
 ]
@@ -174,6 +222,7 @@ OPERATION_TYPES: tuple[type[BaseOperation], ...] = (
     DrawRectanglesFromData,
     DrawCirclesFromData,
     AddTextsFromData,
+    DrawTableFromData,
 )
 
 SUPPORTED_OPERATIONS: tuple[str, ...] = tuple(
@@ -183,8 +232,17 @@ SUPPORTED_OPERATIONS: tuple[str, ...] = tuple(
 
 #: Operations whose geometry is expanded from a normalised dataset.
 DATA_DRIVEN_OPERATIONS = frozenset(
-    {"draw_rectangles_from_data", "draw_circles_from_data", "add_texts_from_data"}
+    {
+        "draw_rectangles_from_data",
+        "draw_circles_from_data",
+        "add_texts_from_data",
+        "draw_table_from_data",
+    }
 )
+
+#: Operations whose field references are named per column rather than in
+#: ``*_field`` attributes. Validation has to look inside them.
+COLUMNAR_OPERATIONS = frozenset({"draw_table_from_data"})
 
 
 def operation_schemas() -> dict[str, dict]:

@@ -1,9 +1,9 @@
 # AutoCAD AI — AI-first CAD automation
 
-**Status: completed production-oriented POC. Not a production-certified application.**
-It has been demonstrated on three synthetic examples on one machine. It has not
-been tested against real client drawings, CAD standards, concurrency or
-licensing. Before any production use, see
+**Status: proof of concept.** The PC2 client schedule and three synthetic
+regressions have been verified in desktop AutoCAD. Client reinforcement
+geometry, deployment concurrency and licensing still need validation. Before
+any production use, see the [client capability matrix and developer notes](docs/client-capabilities.md),
 [Known limitations and production risks](#known-limitations-and-production-risks)
 and the [Mandatory production backlog](#mandatory-production-backlog).
 
@@ -18,8 +18,8 @@ layout, a machined plate and a plant-room equipment layout.
 
 **This does not mean arbitrary drawings are supported.** The engine draws what
 can be composed from its current operation set: lines, polylines, rectangles,
-circles, arcs, text and linear dimensions, on layers. A request needing anything
-outside that set (blocks, hatching, splines, leaders, tables, xrefs, 3D, paper
+circles, arcs, text, linear dimensions and data-driven tables, on layers. A request needing anything
+outside that set (block insertion, hatching, splines, leaders, xrefs, 3D, paper
 space and title blocks) cannot be planned until the capability is built, and the
 planner is instructed to refuse rather than approximate. Whether the client's
 real drawing catalogue is reachable from this vocabulary is precisely what the
@@ -32,7 +32,7 @@ next milestone has to establish.
  input validation ─────────────────────────────── domain/validators
         │
         ▼
- AI PLANNER  ⇄  MCP server (stdio, 19 tools)  ──── infrastructure/ai + mcp
+ AI PLANNER  ⇄  MCP server (stdio, 20 tools)  ──── infrastructure/ai + mcp
         │        inspect_workbook / inspect_sheet / read_sheet_range
         │        get_normalized_data          ← AI maps the client's columns
         │        get_supported_operations     ← AI discovers the CAD vocabulary
@@ -48,7 +48,7 @@ next milestone has to establish.
  requirement completeness ────────────────────── domain/validators/requirements.py
         │   incomplete → bounded AI correction rounds
         ▼
- user approval, bound to the plan's hash ─────── interfaces/cli
+ user approval for plan, data, program and standards ─ interfaces/cli
         │
         ▼
  expansion → ExecutionProgram of primitives ──── domain/operations/expander.py
@@ -470,12 +470,12 @@ python main.py show JOB-20261202-102956-3f0d
 | `drawing_plan.json` | the plan, its hash, the requirements, the model and prompt version |
 | `validation_report.json` | all 13 checks, with errors and warnings |
 | `requirement_report.json` | per-requirement verdict, expected vs actual counts, method, evidence |
-| `approval.json` | who approved which plan hash, when, from where |
+| `approval.json` | approver, timestamp, source and hashes of the plan, datasets, program and standards |
 | `execution_program.json` | the expanded primitives, each with its derivation |
 | `request.lsp` | exactly what AutoLISP was given |
 | `response.json` | exactly what AutoLISP reported, per entity |
 | `execution_report.json` | status, separated outcomes, verification, stage timings |
-| `*.dwg` | the drawing |
+| `*.dwg` | the verified drawing. Outputs with CAD verification failures are saved under `unverified/` |
 
 Plus `logs/<JOB-ID>.log` — one JSON object per line.
 
@@ -509,11 +509,27 @@ python main.py validate --plan outputs/JOB-ID/drawing_plan.json
 python main.py execute --plan outputs/JOB-ID/drawing_plan.json
 ```
 
-Replay still enforces validation, requirement checking and approval. Approval is
-bound to the plan's hash, so if you edit `drawing_plan.json` the old approval
-stops being valid and you are asked again — that is the mechanism working, not a
-fault. `--dry-run` replays without AutoCAD; it proves the plan expands and is
-self-consistent, and reports `cad_verified: false` because nothing was drawn.
+Replay enforces validation, mandatory requirements and approval. Changes to the
+plan, normalized datasets, expanded program or drawing standards require
+renewed approval. Older approval files missing any of these bindings also
+require renewal. `--dry-run` exercises expansion without AutoCAD and reports
+`cad_verified: false`.
+
+### Schedules and read-only DWG inspection
+
+```powershell
+python tools/build_schedule_plan.py --input sample-inputs/inputs/pc2_bar_schedule.json
+python main.py validate --plan outputs/JOB-ID/drawing_plan.json
+python main.py execute --plan outputs/JOB-ID/drawing_plan.json
+python main.py inspect-dwg --input path/to/source.dwg --output path/to/native-entities.json
+python tools/regression_check.py
+```
+
+The schedule helper uses one `draw_table_from_data` operation. The generic
+operation expands an ordered field list into individual lines and text at
+calculated positions. The read-only inspection command exports model and paper
+space, layers, block definitions and supported entity properties. See the
+[developer notes](docs/client-capabilities.md) for the contracts and checks.
 
 To exercise the AutoLISP library alone, load the saved `request.lsp` with
 `C:AICADRUN` inside AutoCAD.

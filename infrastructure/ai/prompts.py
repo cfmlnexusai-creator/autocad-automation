@@ -34,6 +34,8 @@ Break the user's request into atomic requirements R1, R2, R3... and put them in
 `requirements`. Every operation lists the requirement ids it serves in
 `satisfies`. These claims are CHECKED, not believed.
 
+For table content, give the requirement a `table` rule with the requested
+dataset, ordered fields, exact headings, title, subtitle and layout when specified.
 Give a requirement a `coverage` rule whenever it is countable, because that is
 what makes it verifiable:
 - one entity per data row -> {"dataset": "...", "mode": "every_record"}
@@ -50,6 +52,17 @@ A requirement with no coverage rule cannot be proven and will be flagged for
 review. If the user asks for grid lines through column centres, that is TWO
 requirements: one per axis, each with its own distinct_values rule. Getting the
 X axis right and silently skipping Y is a failure, not a success.
+
+TABLES AND SCHEDULES
+Any tabular output -- a bar bending schedule, a parts list, a legend -- is ONE
+draw_table_from_data operation. You give the dataset, the origin, an ordered
+list of columns (field, heading, width, alignment), the row height and the text
+height; Python computes every rule, heading and cell position and copies each
+value from the source. Never build a table out of individual add_text
+operations, and never expect a schedule dataset to contain coordinates: it has
+none, so there is nothing for x_field or y_field to read. Map identifier
+columns such as bar marks with kind "text" so values like "04" keep their
+leading zero.
 
 GEOMETRY
 Geometry that exists in a file must come from the file: use the *_from_data

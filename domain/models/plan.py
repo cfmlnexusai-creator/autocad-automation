@@ -76,6 +76,9 @@ class DrawingPlan(BaseModel):
     def canonical_json(self) -> str:
         """Stable serialisation used for hashing and for approval binding."""
         data = self.model_dump(mode="json", exclude={"created_at"})
+        for requirement in data["requirements"]:
+            if requirement["table"] is None:
+                del requirement["table"]
         return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
     def plan_hash(self) -> str:
@@ -120,6 +123,15 @@ class Approval(BaseModel):
 
     job_id: str
     plan_hash: str
+    #: Hash of the normalised datasets the plan reads. Editing a dataset after
+    #: approval changes the geometry a *_from_data operation produces while the
+    #: plan hash stays identical, so the approval has to cover it.
+    dataset_hash: str | None = None
+    #: Hash of the expanded execution program -- the actual primitives.
+    program_hash: str | None = None
+    standards_hash: str | None = None
+    #: Drawing standards version in force when the plan was approved.
+    standards_version: str | None = None
     approved: bool
     #: The validation result the approver was shown. An approval granted over a
     #: failing plan is not usable.

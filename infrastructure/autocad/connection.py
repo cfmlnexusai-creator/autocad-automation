@@ -7,6 +7,8 @@ touch the application layer.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import time
 from pathlib import Path
 from typing import Any
@@ -274,6 +276,26 @@ class AutoCadConnection:
     def active_document_name(self) -> str:
         app = self.connect()
         return str(self._retry(lambda: app.ActiveDocument.Name))
+
+    @contextmanager
+    def read_only_document(self, path: Path):
+        """Open a source drawing for inspection and close it without saving."""
+        documents = self._retry(lambda: self.connect().Documents)
+        opened = self._retry(lambda: [Path(doc.FullName).resolve() for doc in documents])
+        if path in opened:
+            raise AutoCADConnectionError("Close this DWG in AutoCAD before inspecting it.")
+        try:
+            doc = self._retry(lambda: documents.Open(str(path), True))
+        except (AutoCADBusyError, AutoCADConnectionError):
+            raise
+        except Exception as exc:
+            raise AutoCADConnectionError(f"Could not open DWG for inspection: {exc}") from exc
+        try:
+            if not self._retry(lambda: doc.ReadOnly):
+                raise AutoCADConnectionError("AutoCAD did not open the DWG read-only.")
+            yield doc
+        finally:
+            self._retry(lambda: doc.Close(False))
 
     def send_lisp(self, doc: Any, expression: str) -> None:
         """Send one AutoLISP expression to a document's command line.

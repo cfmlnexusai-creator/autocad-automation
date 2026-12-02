@@ -43,6 +43,7 @@
                   (cdr (assoc "height" op))
                   (cdr (assoc "rotation" op))
                   (cdr (assoc "justify" op))
+                  (cdr (assoc "width_factor" op))
                   (cdr (assoc "layer" op))))
     ((= kind "add_dimension")
      (ai:add-dimension (cdr (assoc "kind" op))

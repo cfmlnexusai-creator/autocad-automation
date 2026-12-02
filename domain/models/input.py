@@ -65,6 +65,7 @@ class FieldMapping(BaseModel):
     source_header: str | None = None
     source_column_index: int | None = None
     kind: Literal["number", "text"] = "number"
+    nullable: bool = Field(default=False, description="Keep a blank cell as null.")
     #: What the field is for. "identifier" fields are checked for duplicates;
     #: "coordinate" and "dimension" fields must be present on every record.
     role: Literal["identifier", "coordinate", "dimension", "label", "other"] = "other"
@@ -140,6 +141,9 @@ class NormalizedDataset(BaseModel):
     duplicate_identifiers: dict[str, list[str]] = Field(default_factory=dict)
     #: Deterministic conversions applied, for the provenance record.
     conversions: dict[str, float] = Field(default_factory=dict)
+    transformations: list[dict[str, Any]] = Field(default_factory=list)
+    excluded_source_rows: list[int] = Field(default_factory=list)
+    presentation_fields: list[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -182,5 +186,7 @@ class NormalizedDataset(BaseModel):
             "skipped_detail": [s.model_dump() for s in self.skipped[:5]],
             "duplicate_identifiers": self.duplicate_identifiers,
             "conversions": self.conversions,
+            "excluded_source_row_count": len(self.excluded_source_rows),
+            "presentation_fields": self.presentation_fields,
             "sample_records": self.records[:sample],
         }
