@@ -44,19 +44,13 @@ Baseline commit for this work: `c7a5154`.
 - [x] Offline regression section 13 covers the new capabilities, their failure
   modes and the registry gates (every entity-creating primitive declares a DXF
   type, is dispatched by the runner, and every library file is loaded).
-  314 checks pass.
+  Section 14 covers the stated-value check and the coincident-geometry check.
+  355 checks pass.
 - [x] Nested engineering JSON is usable as written: a named nested object
   becomes a one-record sheet whatever it contains, a short numeric array
   becomes one column per ordinate, and a list of plain values becomes indexed
   rows. Before this, a bearing-plate file reached the model as a thirty-row
   key/value list and planning gave up after 22 tool calls.
-- [ ] Modification operations on an existing drawing: move, rotate, scale,
-  mirror, copy, offset, erase and per-entity property edits, with pre/post
-  comparison of unrelated handles. The current revision editor supports only
-  circle radius and single-line text changes.
-- [ ] Paper-space layouts and viewports. Probed and reachable
-  (`AddPViewport` with `CustomScale`), not yet exposed as operations. Sheets are
-  currently composed in model space.
 
 ### Live-run findings (Stage B)
 
@@ -71,31 +65,92 @@ Two defects passed every offline check and only appeared in live jobs.
 - `AddDimDiametric` takes two opposite chord points, so a diameter dimension
   measured 90 on a 90 radius. Both chord points are now computed in Python.
 
-### Open: source-level verification of explicit geometry
+### Stage I (brought forward) - a requirement's stated values are verified
 
-The dominant remaining risk, and the reason `plan.md` Section 25 insists on it.
-Job `JOB-20261203-155358-f38e` (bearing plate, live, ordinary prompt) reported
-success on every stage the engine has -- plan validation, 9 of 9 requirements,
-readback of 11 entities, reopened comparison -- while the drawing is wrong
-against its own source file:
+Section 25 demanded this and nothing did it, so it was done out of Section 29
+order. Every other stage compares the drawing with the approved plan, or counts
+the entities a requirement produced; none read the numbers in the requirement
+itself. `domain/validators/stated_values.py` extracts the quantities a mandatory
+requirement states and requires each to appear in the geometry of the operations
+claiming it -- directly or as a diameter from a radius, a side length or overall
+size from a polyline, a centre, an included angle, an arc sweep from a bulge, a
+pitch circle from a polar array, or a count of entities drawn.
 
-| Source states | Drawing holds |
-| --- | --- |
-| 8 bolt holes on a 220 pitch circle | 1 hole |
-| hexagonal boss, 90 across flats | an irregular 6-gon, 150 by 60 |
-| slot ends semicircular | bulge 0.5, a 106 degree sweep |
-| hatch the sectioned steel | SOLID fill over the whole plate, no islands |
-| dimension one bolt hole diameter | diameter dimension on the plate centre |
+Measured before it was allowed to gate anything: no findings on eleven
+previously accepted jobs or the 16-requirement capability fixture, and exactly
+the real fault on the faulty job. It now fails the requirement report, drives a
+correction round, and cannot be resolved by the semantic pass, because it is
+arithmetic rather than judgement.
 
-Nothing is defective in the verification that exists: it proves the drawing
-matches the approved plan, and that each requirement has a counting rule that
-passes. What no stage checks is whether the plan's own numbers agree with the
-values the source file states, for geometry the model wrote explicitly rather
-than through a `*_from_data` operation.
-`compare_saved_values_to_source` closes that loop only for text drawn from a
-dataset. The next piece of work is to extend it to explicit geometry using the
-`OperationSource` each operation already carries, and to require a source
-reference on any operation whose numbers came from an input file.
+Known limits, stated rather than papered over:
+
+- A stated size that happens to equal an incidental side length is credited, so
+  a wrong shape of the right overall size can still pass.
+- A fault with no number in it is invisible to this check. The hatch-island
+  fault below is the live example.
+
+#### What it caught, and what it cost to find
+
+`JOB-20261203-155358-f38e` reported success on every stage while being wrong
+against its own source in five ways. The same prompt and file now produce
+`JOB-20261203-165321-764e`, verified independently against the source file:
+
+| Source states | Then | Now |
+| --- | --- | --- |
+| 8 bolt holes on a 220 PCD, first at 22.5 deg | 1 hole | 8 holes, radii 110.000, bearings 22.5 to 337.5 |
+| hexagonal boss 90 across flats | irregular, 150 by 60 | regular, 90.0000 across flats |
+| slot ends semicircular | bulge 0.5, a 106 deg sweep | bulge 1.0, true semicircles |
+| dimension one bolt hole diameter 26 | radius dimension on the plate centre | diameter dimension on a real hole |
+| three general notes | one | three |
+| hatch the sectioned steel | fill over the whole plate | still a fill over the whole plate, no islands |
+
+Six defects in the engine were found by running it, not by reading it:
+
+- A polar array with `rotate_items` false drew every copy at the first position.
+- `AddDimDiametric` takes two opposite chord points, so a diameter dimension
+  measured 90 on a 90 radius.
+- A stated first-bolt angle could not be satisfied by correct work, because the
+  array recorded only its sweep offsets and not its bearings.
+- The correction feedback offered to restate the requirement, which the
+  correction path forbids, so the planner resubmitted a rejected plan.
+- The workflow's correction loop only triggered on coverage gaps, so the new
+  finding never got a round.
+- An explicit circle drawn on top of an array hole left nine circles where the
+  source states eight, and every stage passed. Identical geometry of one kind on
+  one layer is now a contradiction.
+
+#### Planner cost and reliability, measured
+
+- A complex source file has a sheet per component. A sheet inspection now
+  reports `values_complete` when its column samples are the whole sheet, so a
+  one-record component sheet needs no further call.
+- `MAX_TOOL_CALLS` raised from 24 to 40. Three live runs in a row reached the
+  submission with one call left and got the bolt circle wrong each time; the run
+  that succeeded used 39.
+- `calculate_point_on_circle` and `calculate_polar_positions` added. Nothing
+  returned a point on a stated pitch circle, so the planner kept reaching for a
+  per-record operation over a one-record dataset.
+- First-attempt success is not yet reliable on this sample. Of five live runs of
+  the same prompt and file: one succeeded with one correction round, one was
+  blocked by the stated-value gate, one by budget exhaustion, one by a planner
+  loop on `calculate_offset`, and one asked for clarification it did not need.
+  This is the next thing to measure properly.
+
+### Still open in Stage B
+
+- [ ] Hatch islands. A section fill laid over the boss, the slot and the holes
+  claims solid material where the part has none, and no stated number can
+  express it. It needs a geometric check: geometry of other operations that
+  falls inside a hatch boundary and is not an island.
+- [ ] Modification operations on an existing drawing: move, rotate, scale,
+  mirror, copy, offset, erase and per-entity property edits, with pre/post
+  comparison of unrelated handles. Every underlying method is probed and
+  reachable by handle (`Move`, `Rotate`, `ScaleEntity`, `Mirror`, `Copy`,
+  `Offset`, `Delete`, `HandleToObject`). The current revision editor supports
+  only circle radius and single-line text changes.
+- [ ] Paper-space layouts and viewports. Probed and reachable (`AddPViewport`
+  with `CustomScale`); not yet exposed as operations. Sheets are composed in
+  model space.
 
 ## Stage C - MCP integration
 
@@ -160,8 +215,8 @@ reference on any operation whose numbers came from an input file.
 - [ ] Implement bounded, authorized correction after saved-DWG inspection and
   test fault recovery. The current path reports the mismatch.
 - [ ] Integrate independent source-level acceptance into ordinary terminal jobs
-  for additional categories. Plan-to-native agreement alone is insufficient.
-  See "Open: source-level verification of explicit geometry" above; this is now
-  the highest-priority item, with measured evidence.
+  for additional categories. The stated-value check closes part of this for any
+  value a requirement names; a source value the requirement never mentions is
+  still unchecked.
 - [ ] Keep unresolved client shape codes and missing engineering decisions
   explicit.
