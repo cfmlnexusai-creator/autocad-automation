@@ -2329,6 +2329,51 @@ with TemporaryDirectory() as folder:
     check("PDF exposes prose scope and native vector segments independently",
           "Only the marked bores." in pdf_reader.inspect(root / "scope.pdf").notes[0]
           and pdf_reader.rows(root / "scope.pdf", "page_1_paths")[1][2] == "l")
+    # A component in an engineering JSON is a named object holding a position
+    # as a short array. Those objects previously produced no sheet at all, so
+    # the whole file arrived as a key/value list and planning spent twenty-two
+    # tool calls trying to normalise properties into records.
+    spec = {
+        "drawing": {"title": "BP-12", "units": "mm"},
+        "plate": {"length_mm": 420, "width_mm": 300, "corner_origin_mm": [0, 0]},
+        "bolt_group": {"pitch_circle_diameter_mm": 220, "centre_mm": [210, 150],
+                       "bolt_count": 8, "hole_diameter_mm": 26},
+        "holes": [{"ref": "H1", "at_mm": [10, 20]}, {"ref": "H2", "at_mm": [30, 40]}],
+        "notes": ["Drill after cutting.", "Remove burrs."],
+    }
+    (root / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    reader = reader_for(root / "spec.json")
+    sheets = reader.sheet_names(root / "spec.json")
+    check("every named nested object becomes its own record sheet",
+          {"plate", "bolt_group", "drawing"} <= set(sheets), str(sheets))
+    plate = reader.rows(root / "spec.json", "plate")
+    check("a nested position becomes separate numeric ordinate columns",
+          plate[0] == ["length_mm", "width_mm", "corner_origin_mm_x",
+                       "corner_origin_mm_y"]
+          and plate[1] == [420, 300, 0.0, 0.0], str(plate))
+    bolts = dict(zip(*reader.rows(root / "spec.json", "bolt_group")))
+    check("a component's stated values survive as numbers, not as text",
+          bolts["centre_mm_x"] == 210.0 and bolts["bolt_count"] == 8
+          and bolts["pitch_circle_diameter_mm"] == 220, str(bolts))
+    holes = reader.rows(root / "spec.json", "holes")
+    check("a record array splits its positions per record too",
+          holes[0] == ["ref", "at_mm_x", "at_mm_y"]
+          and holes[2] == ["H2", 30.0, 40.0], str(holes))
+    check("a list of plain values becomes indexed rows",
+          reader.rows(root / "spec.json", "notes")
+          == [["index", "value"], [1, "Drill after cutting."], [2, "Remove burrs."]])
+    metadata = dict(row for row in reader.rows(root / "spec.json", "metadata")[1:])
+    check("the key/value sheet still dots each property by its parent object",
+          metadata["bolt_group.centre_mm_x"] == 210.0
+          and metadata["plate.length_mm"] == 420, str(sorted(metadata))[:200])
+    check("a longer or mixed array is left as text rather than guessed at",
+          reader.rows(root / "spec.json", "metadata")
+          and dict(row for row in reader.rows(root / "spec.json", "metadata")[1:]
+                   ).get("notes") == '["Drill after cutting.", "Remove burrs."]'.replace(", ", ","))
+    inspection = reader.inspect(root / "spec.json")
+    check("the inspection tells the reader how positions were split",
+          any("_x" in note for note in inspection.notes))
+
     drawing = ezdxf.new()
     drawing.modelspace().add_circle((10, 20), 6)
     drawing.saveas(root / "part.dxf")
@@ -2376,12 +2421,12 @@ def roundtrip(primitive):
 
 
 # ---- geometry arithmetic, independent of any drawing --------------------- #
-hexagon = polygon_vertices([0, 0], 100, 6, 0, inscribed=True)
-check("an inscribed polygon puts every vertex on the radius",
+hexagon = polygon_vertices([0, 0], 100, 6, 0, "to_vertex")
+check("a to_vertex polygon puts every corner on the radius",
       len(hexagon) == 6
       and all(abs((x * x + y * y) ** 0.5 - 100) < 1e-9 for x, y in hexagon))
-flats = polygon_vertices([0, 0], 100, 6, 0, inscribed=False)
-check("a circumscribed polygon measures across the flats",
+flats = polygon_vertices([0, 0], 100, 6, 0, "to_edge")
+check("a to_edge polygon puts the middle of each edge on the radius",
       abs(((flats[0][0] + flats[1][0]) / 2) ** 2
           + ((flats[0][1] + flats[1][1]) / 2) ** 2 - 100 ** 2) < 1e-6)
 check("boundary area subtracts nothing it was not given",
@@ -2423,6 +2468,19 @@ polygon = primitives_of([{"id": "P", "type": "draw_polygon", "layer": "C",
 check("a polygon becomes one closed polyline with a vertex per side",
       polygon.kind == "draw_polyline" and polygon.params["closed"]
       and len(polygon.params["points"]) == 5)
+# A live plan drew a boss stated as 90 across flats as radius 45 to_vertex,
+# which is 77.94 across flats. Both sizes are recorded so either statement in a
+# source can be checked against the drawn polygon.
+boss = primitives_of([{"id": "P", "type": "draw_polygon", "layer": "C",
+                       "center": [0, 0], "sides": 6, "radius": 45,
+                       "radius_measures": "to_edge"}])[-1]
+check("a to_edge hexagon of radius 45 is 90 across flats",
+      abs(boss.derivation["across_flats"] - 90.0) < 1e-9)
+check("the same polygon records its across-corners size too",
+      abs(boss.derivation["across_corners"] - 90.0) > 1.0
+      and abs(boss.derivation["across_corners"] - 2 * 45 / (3 ** 0.5 / 2)) < 1e-9)
+check("an unknown radius measurement is rejected",
+      not _ok(lambda: polygon_vertices([0, 0], 10, 6, 0, "to_middle")))
 
 # ---- mtext --------------------------------------------------------------- #
 note = primitives_of([{"id": "M", "type": "add_mtext", "layer": "C",
@@ -2562,6 +2620,20 @@ rotated = primitives_of([{"id": "A", "type": "array_pattern", "layer": "C",
                         kinds=["add_text"])
 check("polar text turns to follow the sweep",
       [p.params["rotation"] for p in rotated] == [0.0, 90.0, 180.0, 270.0])
+# A live job asked for eight bolt holes with rotate_items false and got eight
+# circles at one point: the placement rotation was doing both jobs.
+upright = primitives_of([{"id": "A", "type": "array_pattern", "layer": "C",
+                          "shape": {"shape": "circle", "center": [100, 0], "radius": 6},
+                          "placement": {"pattern": "polar", "center": [0, 0],
+                                        "count": 8, "rotate_items": False}}],
+                        kinds=["draw_circle"])
+check("a polar array still distributes its copies when they are not turned",
+      len({tuple(round(v, 9) for v in p.params["center"]) for p in upright}) == 8)
+check("an array that would stack its copies is rejected at expansion",
+      not _ok(lambda: primitives_of([
+          {"id": "A", "type": "array_pattern", "layer": "C",
+           "shape": {"shape": "circle", "center": [0, 0], "radius": 6},
+           "placement": {"pattern": "polar", "center": [0, 0], "count": 6}}])))
 check("every array placement records how it was derived",
       all(p.derivation["placement"]["pattern"] == "polar" for p in rotated))
 

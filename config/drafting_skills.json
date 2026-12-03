@@ -188,7 +188,7 @@
       "Use supplied vertices, curvature and closure.",
       "Check path continuity and curve direction.",
       "Use draw_ellipse for an elliptical feature, with the major and minor axis lengths and a rotation. Do not approximate it with a polyline.",
-      "Use draw_polygon for a regular polygon. Inscribed measures to a vertex; not inscribed measures across the flats, which is the across-flats size of a nut or a machined boss.",
+      "Use draw_polygon for a regular polygon and say what the radius measures. radius_measures to_edge means twice the radius is the across-flats size, which is how a nut or a machined boss is stated; to_vertex means twice the radius is across the corners.",
       "Draw a slot as one closed polyline whose end segments carry a bulge of 1.0, so each end is a true semicircle rather than two tangent arcs."
     ],
     "required_information": [

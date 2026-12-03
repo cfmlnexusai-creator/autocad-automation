@@ -133,20 +133,24 @@ def boxes_overlap(a, b, tolerance: float = 1e-6) -> bool:
 
 
 def polygon_vertices(
-    center, radius: float, sides: int, rotation: float = 0.0, inscribed: bool = True
+    center, radius: float, sides: int, rotation: float = 0.0,
+    measures: str = "to_vertex",
 ) -> list[list[float]]:
     """Vertices of a regular polygon, counter-clockwise from ``rotation``.
 
-    ``inscribed`` puts the vertices on the circle of the given radius;
-    otherwise the radius is the apothem, so the circle touches the mid-point of
-    each edge -- the distinction between a bolt circle and an across-flats size.
+    ``measures`` says what ``radius`` is measured to. ``to_vertex`` puts the
+    corners on that circle; ``to_edge`` puts the middle of each edge on it, so
+    twice the radius is the across-flats size of a nut or a machined boss.
     """
     if sides < 3:
         raise ValueError("a polygon needs at least 3 sides")
     if radius <= 0:
         raise ValueError("radius must be positive")
     cx, cy = _xy(center)
-    circumradius = float(radius) if inscribed else float(radius) / math.cos(math.pi / sides)
+    if measures not in ("to_vertex", "to_edge"):
+        raise ValueError("measures must be to_vertex or to_edge")
+    circumradius = (float(radius) if measures == "to_vertex"
+                    else float(radius) / math.cos(math.pi / sides))
     step = 2.0 * math.pi / sides
     start = math.radians(float(rotation))
     return [

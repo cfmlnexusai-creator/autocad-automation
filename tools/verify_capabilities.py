@@ -136,7 +136,7 @@ def build_plan(job_id: str) -> dict:
              "minor_axis_length": 150, "rotation": 30, "satisfies": ["R2"]},
             {"id": "G7", "type": "draw_polygon", "layer": "CAP-GEOM",
              "center": [1800, 200], "sides": 6, "radius": 100,
-             "inscribed": False, "rotation": 0, "satisfies": ["R1"]},
+             "radius_measures": "to_edge", "rotation": 0, "satisfies": ["R1"]},
 
             # ---- fills --------------------------------------------------- #
             {"id": "F1", "type": "add_hatch", "layer": "CAP-FILL",

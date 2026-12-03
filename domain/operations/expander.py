@@ -49,12 +49,15 @@ def _num(record: dict, field: str, dataset_name: str, row: int) -> float:
         ) from exc
 
 
-def _placements(placement) -> list[tuple[list[float], float, dict]]:
-    """Translation, rotation and provenance for every copy in an array.
+def _placements(placement) -> list[tuple[list[float], float, float, dict]]:
+    """How every copy in an array is positioned and oriented.
 
-    Returned as (offset, rotation_degrees, derivation) so each expansion rule
-    stays a straight transform of the shape. The arithmetic lives in
-    ``domain.geometry`` and is exercised independently of any drawing.
+    Returned as (offset, place_angle, item_angle, derivation).
+
+    ``place_angle`` moves the copy to its position and ``item_angle`` turns the
+    copy about that position. They are deliberately separate: a polar array
+    always distributes its copies about the centre, and ``rotate_items`` decides
+    only whether each copy's own orientation follows the sweep.
     """
     kind = placement.pattern
     if kind == "rectangular":
@@ -63,7 +66,7 @@ def _placements(placement) -> list[tuple[list[float], float, dict]]:
             placement.row_spacing, placement.column_spacing,
         )
         return [
-            (offset, 0.0, {
+            (offset, 0.0, 0.0, {
                 "pattern": "rectangular",
                 "index": index,
                 "row": index // placement.columns,
@@ -77,7 +80,7 @@ def _placements(placement) -> list[tuple[list[float], float, dict]]:
     if kind == "polar":
         angles = polar_array_angles(placement.count, placement.fill_angle)
         return [
-            ([0.0, 0.0], angle if placement.rotate_items else 0.0, {
+            ([0.0, 0.0], angle, angle if placement.rotate_items else 0.0, {
                 "pattern": "polar",
                 "index": index,
                 "center": list(placement.center[:2]),
@@ -93,7 +96,7 @@ def _placements(placement) -> list[tuple[list[float], float, dict]]:
     )
     first = positions[0]
     return [
-        ([position[0] - first[0], position[1] - first[1]], 0.0, {
+        ([position[0] - first[0], position[1] - first[1]], 0.0, 0.0, {
             "pattern": "path",
             "index": index,
             "position": position,
@@ -103,7 +106,7 @@ def _placements(placement) -> list[tuple[list[float], float, dict]]:
     ]
 
 
-def _place(point, offset, rotation: float, origin) -> list[float]:
+def _place(point, offset, place_angle: float, origin) -> list[float]:
     """Move a shape point into one array placement.
 
     A polar placement rotates about the array centre; the other patterns
@@ -111,8 +114,8 @@ def _place(point, offset, rotation: float, origin) -> list[float]:
     including the text and block insertions that carry their own rotation.
     """
     moved = [float(point[0]) + offset[0], float(point[1]) + offset[1]]
-    if rotation:
-        moved = rotate_point(moved, origin, rotation)
+    if place_angle:
+        moved = rotate_point(moved, origin, place_angle)
     return moved
 
 
@@ -456,14 +459,24 @@ def expand_plan(
         elif kind == "draw_polygon":
             try:
                 points = polygon_vertices(
-                    op.center, op.radius, op.sides, op.rotation, op.inscribed
+                    op.center, op.radius, op.sides, op.rotation, op.radius_measures
                 )
             except ValueError as exc:
                 raise PlanExpansionError(f"operation {op.id}: {exc}") from exc
             emit(op.id, "draw_polyline", op.layer, {"points": points, "closed": True},
                  derivation={
-                     "method": f"regular polygon, {'inscribed' if op.inscribed else 'circumscribed'}",
+                     "method": f"regular polygon, radius measured {op.radius_measures}",
                      "sides": op.sides, "radius": op.radius, "rotation": op.rotation,
+                     # Both across-size recordings, so the drawn polygon can be
+                     # checked against whichever one the source stated.
+                     "across_flats": (
+                         2.0 * op.radius if op.radius_measures == "to_edge"
+                         else 2.0 * op.radius * math.cos(math.pi / op.sides)
+                     ),
+                     "across_corners": (
+                         2.0 * op.radius if op.radius_measures == "to_vertex"
+                         else 2.0 * op.radius / math.cos(math.pi / op.sides)
+                     ),
                  })
 
         elif kind == "add_mtext":
@@ -614,40 +627,62 @@ def expand_plan(
                 raise PlanExpansionError(f"operation {op.id}: {exc}") from exc
             origin = (op.placement.center[:2]
                       if op.placement.pattern == "polar" else [0.0, 0.0])
-            for offset, rotation, origin_note in placements:
+            drawn: dict[str, int] = {}
+            for offset, place_angle, item_angle, origin_note in placements:
                 provenance = {
                     "method": "array placement computed in Python",
                     "shape": shape.shape,
                     "placement": origin_note,
                     "offset": offset,
-                    "rotation": rotation,
+                    "place_angle": place_angle,
+                    "item_angle": item_angle,
                 }
                 if shape.shape == "polyline":
                     params = {
-                        "points": [_place(p, offset, rotation, origin)
+                        "points": [_place(p, offset, place_angle, origin)
                                    for p in shape.points],
                         "closed": shape.closed,
                     }
                     if shape.bulges is not None:
                         params["bulges"] = shape.bulges
+                    key = repr(params["points"])
                     emit(op.id, "draw_polyline", op.layer, params, derivation=provenance)
                 elif shape.shape == "circle":
+                    center = _place(shape.center, offset, place_angle, origin)
+                    key = repr(center)
                     emit(op.id, "draw_circle", op.layer,
-                         {"center": _place(shape.center, offset, rotation, origin),
-                          "radius": shape.radius}, derivation=provenance)
+                         {"center": center, "radius": shape.radius},
+                         derivation=provenance)
                 elif shape.shape == "text":
+                    position = _place(shape.position, offset, place_angle, origin)
+                    key = repr((position, item_angle))
                     emit(op.id, "add_text", op.layer,
-                         {"position": _place(shape.position, offset, rotation, origin),
-                          "text": shape.text, "height": shape.height,
-                          "rotation": rotation, "justify": shape.justify},
+                         {"position": position, "text": shape.text,
+                          "height": shape.height, "rotation": item_angle,
+                          "justify": shape.justify},
                          derivation=provenance)
                 else:
+                    position = _place(shape.position, offset, place_angle, origin)
+                    key = repr((position, item_angle))
                     emit(op.id, "insert_block", op.layer,
-                         {"name": shape.name,
-                          "position": _place(shape.position, offset, rotation, origin),
+                         {"name": shape.name, "position": position,
                           "x_scale": shape.scale, "y_scale": shape.scale,
-                          "rotation": rotation, "attributes": []},
+                          "rotation": item_angle, "attributes": []},
                          derivation=provenance)
+                drawn[key] = drawn.get(key, 0) + 1
+            # Eight bolt holes drawn on top of each other read back as eight
+            # correct circles, because nothing compared them with each other.
+            # An array that collapses is a geometry error, not a presentation
+            # one, so it stops the plan here.
+            repeated = sorted(k for k, count in drawn.items() if count > 1)
+            if repeated:
+                raise PlanExpansionError(
+                    f"operation {op.id}: the array places "
+                    f"{sum(drawn[k] for k in repeated)} copies at "
+                    f"{len(repeated)} position(s) that already hold a copy. "
+                    "Check the spacing, the count and the sweep.",
+                    details={"operation": op.id, "duplicate_placements": len(repeated)},
+                )
 
         elif kind == "draw_pile_cap_detail":
             from domain.pile_cap_detail import PileCapDetailInput, compile_pile_cap_detail

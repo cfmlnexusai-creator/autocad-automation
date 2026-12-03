@@ -1,0 +1,1 @@
+Draw the bearing plate detail from the attached file. Show the plate outline, the hexagonal central boss, the drainage slot with its rounded ends, and every bolt hole on its pitch circle. Hatch the sectioned steel. Dimension the plate overall both ways, the pitch circle diameter and one bolt hole diameter. Put the title and the general notes on the drawing.

@@ -1,0 +1,48 @@
+{
+  "drawing": {
+    "title": "BEARING PLATE BP-12",
+    "units": "mm",
+    "scale": "1:5",
+    "revision": "A"
+  },
+  "plate": {
+    "shape": "rectangular",
+    "length_mm": 420,
+    "width_mm": 300,
+    "thickness_mm": 25,
+    "corner_origin_mm": [0, 0],
+    "material": "S355JR"
+  },
+  "bolt_group": {
+    "arrangement": "circular",
+    "pitch_circle_diameter_mm": 220,
+    "centre_mm": [210, 150],
+    "bolt_count": 8,
+    "hole_diameter_mm": 26,
+    "first_bolt_angle_deg": 22.5
+  },
+  "central_boss": {
+    "type": "hexagonal",
+    "centre_mm": [210, 150],
+    "across_flats_mm": 90,
+    "orientation_deg": 0
+  },
+  "drainage_slot": {
+    "centre_mm": [210, 40],
+    "overall_length_mm": 120,
+    "width_mm": 24,
+    "ends": "semicircular"
+  },
+  "section": {
+    "label": "A-A",
+    "cut_line_y_mm": 150,
+    "fill": "hatched steel section",
+    "pattern": "ANSI31",
+    "pattern_scale": 8
+  },
+  "notes": [
+    "All holes to be drilled after the plate is cut to size.",
+    "Remove all burrs and sharp edges before galvanising.",
+    "Do not scale from this drawing."
+  ]
+}

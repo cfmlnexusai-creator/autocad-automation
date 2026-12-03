@@ -310,10 +310,16 @@ class DrawPolygon(BaseOperation):
     center: Point
     sides: int = Field(ge=3, le=120)
     radius: float = Field(gt=0)
-    inscribed: bool = Field(
-        default=True,
-        description="True: the vertices lie on the radius. False: the radius is "
-                    "the apothem, so it measures across the flats.",
+    radius_measures: Literal["to_vertex", "to_edge"] = Field(
+        default="to_vertex",
+        description=(
+            "What `radius` is measured to. to_vertex: centre to a corner, so "
+            "across-corners = 2 x radius. to_edge: centre to the middle of an "
+            "edge, so ACROSS FLATS = 2 x radius -- this is the one to use for a "
+            "stated across-flats size such as a nut or a machined boss. A "
+            "hexagon 90 across flats is radius 45 with to_edge, NOT with "
+            "to_vertex, which would make it 77.94 across flats."
+        ),
     )
     rotation: float = Field(default=0.0, description="Degrees to the first vertex.")
 
@@ -345,6 +351,10 @@ class AddHatch(BaseOperation):
     section, an opening in a wall. Python computes the area the fill should
     have and verification compares it with the area AutoCAD reports, so an
     unclosed boundary or an ignored island cannot pass.
+
+    Every hole, slot, boss and opening that falls inside the boundary must be
+    listed as an island. A fill laid over them claims solid material where the
+    part has none.
     """
 
     type: Literal["add_hatch"]
@@ -372,6 +382,11 @@ class AddRadialDimension(BaseOperation):
     The feature is given as a centre and a radius rather than by selecting an
     entity, and ``angle`` says where on the circle the leader attaches. Python
     computes that point exactly, so the dimension measures the stated size.
+
+    ``center`` and ``radius`` must be those of the feature actually being
+    dimensioned -- the particular hole, not the centre of the part it sits in.
+    Use kind=diameter whenever the size being stated is a diameter: a diameter
+    shown on a radius dimension reads as half the real size.
     """
 
     type: Literal["add_radial_dimension"]
@@ -527,10 +542,19 @@ class InsertBlocksFromData(BaseOperation):
     rotation_field: str | None = None
     rotation: float = 0.0
     scale: float = Field(default=1.0, gt=0)
-    #: Block attribute tag -> dataset field whose value fills it.
-    attribute_fields: dict[str, str] = Field(default_factory=dict, max_length=40)
+    #: Block attribute tag -> dataset field whose value fills it. The cap is a
+    #: validator rather than a schema constraint: the OpenAI strict function
+    #: schema rejects maxProperties outright, which made the whole plan tool
+    #: undefinable and took every operation with it.
+    attribute_fields: dict[str, str] = Field(default_factory=dict)
     dx: float = 0.0
     dy: float = 0.0
+
+    @model_validator(mode="after")
+    def check_attribute_fields(self):
+        if len(self.attribute_fields) > 40:
+            raise ValueError("at most 40 block attributes may be filled from data")
+        return self
 
 
 # --------------------------------------------------------------------------- #
