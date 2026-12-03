@@ -57,7 +57,7 @@ INVARIANTS: dict[str, dict[str, Any]] = {
             "came from: text keeps its exact characters including leading zeros, "
             "and numbers keep their exact value."
         ),
-        "providers": sorted(DATA_DRIVEN_OPERATIONS),
+        "providers": sorted(DATA_DRIVEN_OPERATIONS - {"draw_grid_from_data"}),
         "when_absent": "missing",
     },
     "source_order_preserved": {
@@ -65,17 +65,17 @@ INVARIANTS: dict[str, dict[str, Any]] = {
             "Records appear in the drawing in the order the source file lists "
             "them; nothing was sorted, grouped or re-sequenced on the way."
         ),
-        "providers": sorted(DATA_DRIVEN_OPERATIONS),
+        "providers": sorted(DATA_DRIVEN_OPERATIONS - {"draw_grid_from_data"}),
         "when_absent": "unverifiable",
     },
     "record_coverage": {
         "description": "Every source record of the dataset appears in the drawing.",
-        "providers": sorted(DATA_DRIVEN_OPERATIONS),
+        "providers": sorted(DATA_DRIVEN_OPERATIONS - {"draw_grid_from_data"}),
         "when_absent": "missing",
     },
     "no_duplicate_records": {
         "description": "No source record is drawn more than once.",
-        "providers": sorted(DATA_DRIVEN_OPERATIONS),
+        "providers": sorted(DATA_DRIVEN_OPERATIONS - {"draw_grid_from_data"}),
         "when_absent": "unverifiable",
     },
     "no_fabricated_values": {
@@ -83,7 +83,7 @@ INVARIANTS: dict[str, dict[str, Any]] = {
             "Every data-driven value traces back to a source cell; no value was "
             "inferred, defaulted or invented."
         ),
-        "providers": sorted(DATA_DRIVEN_OPERATIONS),
+        "providers": sorted(DATA_DRIVEN_OPERATIONS - {"draw_grid_from_data"}),
         "when_absent": "missing",
     },
     "text_fits_cell": {

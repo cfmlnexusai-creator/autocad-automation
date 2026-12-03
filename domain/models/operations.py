@@ -168,6 +168,18 @@ class DrawLinesFromData(BaseOperation):
         return self
 
 
+class DrawGridFromData(BaseOperation):
+    """One line at each distinct source grid coordinate, spanning the other source axis."""
+
+    type: Literal["draw_grid_from_data"]
+    layer: str
+    dataset: str
+    x_field: str
+    y_field: str
+    axis: Literal["x", "y", "both"] = "both"
+    tolerance: float = Field(default=0.0, ge=0)
+
+
 class TableColumn(BaseModel):
     """One column of a data-driven table."""
 
@@ -255,6 +267,7 @@ Operation = Annotated[
         DrawRectanglesFromData,
         DrawCirclesFromData,
         DrawLinesFromData,
+        DrawGridFromData,
         AddTextsFromData,
         DrawTableFromData,
     ],
@@ -273,6 +286,7 @@ OPERATION_TYPES: tuple[type[BaseOperation], ...] = (
     DrawRectanglesFromData,
     DrawCirclesFromData,
     DrawLinesFromData,
+    DrawGridFromData,
     AddTextsFromData,
     DrawTableFromData,
 )
@@ -288,6 +302,7 @@ DATA_DRIVEN_OPERATIONS = frozenset(
         "draw_rectangles_from_data",
         "draw_circles_from_data",
         "draw_lines_from_data",
+        "draw_grid_from_data",
         "add_texts_from_data",
         "draw_table_from_data",
     }
@@ -315,6 +330,7 @@ PRIMITIVE_KINDS_BY_OPERATION: dict[str, frozenset[str]] = {
     "draw_rectangles_from_data": frozenset({"draw_rectangle"}),
     "draw_circles_from_data": frozenset({"draw_circle"}),
     "draw_lines_from_data": frozenset({"draw_line"}),
+    "draw_grid_from_data": frozenset({"draw_line"}),
     "add_texts_from_data": frozenset({"add_text"}),
     "draw_table_from_data": frozenset({"draw_line", "add_text"}),
 }

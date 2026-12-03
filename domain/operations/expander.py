@@ -10,7 +10,7 @@ arithmetic.
 from __future__ import annotations
 
 from domain.exceptions import PlanExpansionError
-from domain.geometry import rectangle_from_corners, rectangle_vertices
+from domain.geometry import cluster_values, rectangle_from_corners, rectangle_vertices
 from domain.tables import layout_for_table
 from domain.models import (
     DrawingPlan,
@@ -192,6 +192,31 @@ def expand_plan(
                         ),
                     },
                 )
+
+        elif kind == "draw_grid_from_data":
+            dataset = dataset_for(op.dataset, op.id)
+            if not dataset.records:
+                raise PlanExpansionError(f"dataset {op.dataset!r} has no grid coordinates")
+            axis_values = {
+                axis: [_num(record, field, op.dataset, int(record.get("source_row", 0)))
+                       for record in dataset.records]
+                for axis, field in (("x", op.x_field), ("y", op.y_field))
+            }
+            for axis in ("x", "y") if op.axis == "both" else (op.axis,):
+                span = axis_values["y" if axis == "x" else "x"]
+                low, high = min(span), max(span)
+                if low == high:
+                    raise PlanExpansionError(
+                        f"dataset {op.dataset!r}: grid at {axis} coordinates has no perpendicular span"
+                    )
+                for position in cluster_values(axis_values[axis], op.tolerance):
+                    start, end = (([position, low], [position, high]) if axis == "x"
+                                  else ([low, position], [high, position]))
+                    emit(op.id, "draw_line", op.layer, {"start": start, "end": end},
+                         derivation={"dataset": op.dataset, "source_file": dataset.source_file,
+                                     "sheet": dataset.sheet, "axis": axis, "position": position,
+                                     "fields": {"x": op.x_field, "y": op.y_field},
+                                     "method": "distinct source coordinates and perpendicular source extent"})
 
         elif kind == "draw_lines_from_data":
             dataset = dataset_for(op.dataset, op.id)

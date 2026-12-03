@@ -442,7 +442,8 @@ def validate_plan(
             estimated += (rows + 1) * columns + rows + columns + 5
         elif op.type in DATA_DRIVEN_OPERATIONS:
             dataset = datasets.get(op.dataset)
-            estimated += len(dataset.records) if dataset else 0
+            multiplier = 2 if op.type == "draw_grid_from_data" and op.axis == "both" else 1
+            estimated += multiplier * len(dataset.records) if dataset else 0
         elif op.type != "create_layer":
             estimated += 1
     if estimated > MAX_PRIMITIVES:

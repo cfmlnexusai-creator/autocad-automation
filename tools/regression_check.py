@@ -1289,6 +1289,8 @@ EVERY_OPERATION = DrawingPlan(
         {"id": "draw_lines_from_data", "type": "draw_lines_from_data", "layer": "V",
          "dataset": "cols", "x1_field": "x", "y1_field": "y", "x2_field": "w",
          "y2_field": "d", "satisfies": ["R1"]},
+        {"id": "draw_grid_from_data", "type": "draw_grid_from_data", "layer": "V",
+         "dataset": "cols", "x_field": "x", "y_field": "y", "axis": "y", "satisfies": ["R1"]},
         {"id": "add_texts_from_data", "type": "add_texts_from_data", "layer": "V",
          "dataset": "cols", "x_field": "x", "y_field": "y", "text_field": "tag",
          "height": 10, "satisfies": ["R1"]},
@@ -1731,6 +1733,23 @@ check("its endpoints are checked against the source cells",
 check("the plan validator accepts it",
       validate_plan(grid, {"axes": GRID_LINES}, SETTINGS.standards()).passed,
       str(validate_plan(grid, {"axes": GRID_LINES}, SETTINGS.standards()).as_feedback()))
+full_grid_data = grid_plan().model_dump()
+full_grid_data["operations"][1] = {
+    "id": "G1", "type": "draw_grid_from_data", "layer": "S-GRID", "dataset": "axes",
+    "x_field": "x2", "y_field": "y2", "axis": "both",
+}
+full_grid = DrawingPlan.model_validate(full_grid_data)
+full_grid_lines = [p for p in expand_plan(full_grid, {"axes": GRID_LINES}).primitives
+                   if p.kind == "draw_line"]
+check("grid uses every distinct axis and spans both source extents",
+      [p.params for p in full_grid_lines] == [
+          {"start": [0.0, 0.0], "end": [0.0, 15000.0]},
+          {"start": [6000.0, 0.0], "end": [6000.0, 15000.0]},
+          {"start": [24000.0, 0.0], "end": [24000.0, 15000.0]},
+          {"start": [0.0, 0.0], "end": [24000.0, 0.0]},
+          {"start": [0.0, 15000.0], "end": [24000.0, 15000.0]},
+      ], str([p.params for p in full_grid_lines]))
+
 mixed_grid_data = grid_plan().model_dump()
 mixed_grid_data["operations"][1].update(y1_field=None, y1=-100, y2_field=None, y2=15100)
 mixed_grid = DrawingPlan.model_validate(mixed_grid_data)

@@ -7,7 +7,7 @@ here.
 
 from __future__ import annotations
 
-PROMPT_VERSION = "planner-v5"
+PROMPT_VERSION = "planner-v6"
 
 SYSTEM_PROMPT = """\
 You plan AutoCAD drawings from the user's requirements and source files.
@@ -30,12 +30,13 @@ source positions and dimensions, use draw_rectangles_from_data with its
 center or corner anchor. Use the source position fields directly when they
 already identify the chosen anchor; applying a half-width offset and choosing
 the same anchor again will shift the footprint.
-For grid lines, use draw_lines_from_data with field names for varying axes
-and numeric ordinates for known fixed spans. Derive extents from the distinct
-source grid coordinates when the request gives no separate extents. Use
-explicit lines for a small known grid when endpoints have already been
-computed. A grid needs one line per distinct coordinate; a single draw_line
-creates just one line. Read scalar metadata with read_sheet_range and use the exact values
+When a grid uses the distinct X/Y coordinates and full extents of source
+points, directly use draw_grid_from_data on the normalized point dataset.
+Use axis x for vertical lines at each X (spanning min Y to max Y) and axis y
+for horizontal lines at each Y (spanning min X to max X), or both if one rule
+covers both directions. No endpoint derivations, grid datasets or estimated
+spans are needed. Use draw_lines_from_data when the source supplies line
+endpoints individually. Read scalar metadata with read_sheet_range and use the exact values
 in explicit operations. Normalize repeated geometry such as hole records.
 Derived dataset names and new fields must be short and unused. Submit once
 the necessary inputs are available instead of continuing to derive datasets.

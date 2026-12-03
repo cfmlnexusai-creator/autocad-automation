@@ -24,6 +24,8 @@ _PROPERTIES = {
                            "XScaleFactor", "YScaleFactor", "ZScaleFactor", "Normal"),
     "AcDbHatch": ("PatternName", "PatternAngle", "PatternScale", "NumberOfLoops",
                   "AssociativeHatch", "Elevation", "Normal"),
+    "AcDbViewport": ("Center", "Width", "Height", "Target", "Direction",
+                     "CustomScale", "TwistAngle", "Clipped", "ViewportOn"),
 }
 
 
