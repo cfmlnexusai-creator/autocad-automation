@@ -44,7 +44,12 @@ Baseline commit for this work: `c7a5154`.
 - [x] Offline regression section 13 covers the new capabilities, their failure
   modes and the registry gates (every entity-creating primitive declares a DXF
   type, is dispatched by the runner, and every library file is loaded).
-  301 checks pass.
+  314 checks pass.
+- [x] Nested engineering JSON is usable as written: a named nested object
+  becomes a one-record sheet whatever it contains, a short numeric array
+  becomes one column per ordinate, and a list of plain values becomes indexed
+  rows. Before this, a bearing-plate file reached the model as a thirty-row
+  key/value list and planning gave up after 22 tool calls.
 - [ ] Modification operations on an existing drawing: move, rotate, scale,
   mirror, copy, offset, erase and per-entity property edits, with pre/post
   comparison of unrelated handles. The current revision editor supports only
@@ -52,6 +57,45 @@ Baseline commit for this work: `c7a5154`.
 - [ ] Paper-space layouts and viewports. Probed and reachable
   (`AddPViewport` with `CustomScale`), not yet exposed as operations. Sheets are
   currently composed in model space.
+
+### Live-run findings (Stage B)
+
+Two defects passed every offline check and only appeared in live jobs.
+
+- A polar array with `rotate_items` false drew every copy at the first
+  position: one angle distributed the copies and turned them. Eight bolt holes
+  became eight coincident circles, and every verification stage passed, because
+  each circle matched its own primitive and nothing compared the primitives
+  with each other. Placement and item orientation are now separate, and an
+  array that would put two copies at one position is rejected at expansion.
+- `AddDimDiametric` takes two opposite chord points, so a diameter dimension
+  measured 90 on a 90 radius. Both chord points are now computed in Python.
+
+### Open: source-level verification of explicit geometry
+
+The dominant remaining risk, and the reason `plan.md` Section 25 insists on it.
+Job `JOB-20261203-155358-f38e` (bearing plate, live, ordinary prompt) reported
+success on every stage the engine has -- plan validation, 9 of 9 requirements,
+readback of 11 entities, reopened comparison -- while the drawing is wrong
+against its own source file:
+
+| Source states | Drawing holds |
+| --- | --- |
+| 8 bolt holes on a 220 pitch circle | 1 hole |
+| hexagonal boss, 90 across flats | an irregular 6-gon, 150 by 60 |
+| slot ends semicircular | bulge 0.5, a 106 degree sweep |
+| hatch the sectioned steel | SOLID fill over the whole plate, no islands |
+| dimension one bolt hole diameter | diameter dimension on the plate centre |
+
+Nothing is defective in the verification that exists: it proves the drawing
+matches the approved plan, and that each requirement has a counting rule that
+passes. What no stage checks is whether the plan's own numbers agree with the
+values the source file states, for geometry the model wrote explicitly rather
+than through a `*_from_data` operation.
+`compare_saved_values_to_source` closes that loop only for text drawn from a
+dataset. The next piece of work is to extend it to explicit geometry using the
+`OperationSource` each operation already carries, and to require a source
+reference on any operation whose numbers came from an input file.
 
 ## Stage C - MCP integration
 
@@ -117,5 +161,7 @@ Baseline commit for this work: `c7a5154`.
   test fault recovery. The current path reports the mismatch.
 - [ ] Integrate independent source-level acceptance into ordinary terminal jobs
   for additional categories. Plan-to-native agreement alone is insufficient.
+  See "Open: source-level verification of explicit geometry" above; this is now
+  the highest-priority item, with measured evidence.
 - [ ] Keep unresolved client shape codes and missing engineering decisions
   explicit.
