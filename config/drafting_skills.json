@@ -392,9 +392,10 @@
       "draw_polygon"
     ],
     "tools": [
+      "calculate_polar_positions",
+      "get_normalized_data",
       "inspect_workbook",
-      "read_sheet_range",
-      "get_normalized_data"
+      "read_sheet_range"
     ],
     "checks": [
       "Count, native geometry, layer and units match the source."
@@ -403,7 +404,7 @@
   },
   {
     "id": "repeated-components",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "equal spacing",
       "at centres",
@@ -418,7 +419,8 @@
     ],
     "workflow": [
       "Identify the one shape that repeats and the rule that distributes it: rows and columns at a spacing, a sweep about a centre, or a count along a path.",
-      "Submit one array_pattern operation carrying the shape and the rule. Python computes every placement, so the spacing stays a stated parameter that can be checked against the request.",
+      "For a polar arrangement stated as a pitch circle diameter, a count and a first angle -- a bolt circle, a ring of piles, radial bars -- call calculate_polar_positions. It returns the first position and the array_pattern placement to submit. Do not try to produce the positions from a one-record dataset: there is one record and there are many holes.",
+      "Submit one array_pattern operation carrying the shape and the rule. Python computes every placement, so the count and the pitch circle stay stated values that verification can check.",
       "Use a full 360 degree sweep for a closed bolt circle; a partial sweep puts the first and last item on the ends of the sweep.",
       "Where the source file lists the positions instead of a spacing, use the matching *_from_data operation and not an array.",
       "Never write one operation per repeat: the count and the spacing then exist only as coordinates and no rule can verify them."
@@ -434,6 +436,8 @@
       "insert_blocks_from_data"
     ],
     "tools": [
+      "calculate_polar_positions",
+      "calculate_point_on_circle",
       "calculate_grid_positions",
       "calculate_distance",
       "get_supported_operations"

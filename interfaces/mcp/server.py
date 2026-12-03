@@ -30,7 +30,9 @@ of drawing: you compose drawings from generic CAD operations.
 
 Planning a drawing:
 1. inspect_workbook / inspect_sheet -- understand the input file. No schema is
-   assumed, so read the column profiles rather than guessing from names.
+   assumed, so read the column profiles rather than guessing from names. A
+   sheet reported as values_complete holds all of its values in those profiles;
+   use them and do not read it again.
 2. get_normalized_data -- give a column mapping and get a named dataset back.
    Python reads the values; your mapping decides what they mean.
    Use transform_normalized_data for registered deterministic derivations.

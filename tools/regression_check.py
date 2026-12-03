@@ -36,7 +36,8 @@ from application.services.drafting_skills import (  # noqa: E402
 from application.services.pile_cap_input import DATASET as PILE_CAP_DATASET, prepare_pile_cap_input  # noqa: E402
 from application.services.execution_service import ExecutionService  # noqa: E402
 from application.services.plan_service import PlanService  # noqa: E402
-from config.settings import Settings  # noqa: E402
+from config.settings import VERSIONS, Settings  # noqa: E402
+from infrastructure.ai.prompts import PROMPT_VERSION  # noqa: E402
 import domain.exceptions as _exceptions  # noqa: E402
 from domain.exceptions import (  # noqa: E402
     ApprovalRejectedError, DrawingValidationError, PlanExpansionError,
@@ -57,6 +58,7 @@ from infrastructure.autocad.executor import LIBRARY_FILES  # noqa: E402
 from domain.models.requirements import PRIMITIVE_KIND_SYNONYMS  # noqa: E402
 from domain.models import (  # noqa: E402
     CoverageSpec,
+    Operation,
     DrawingPlan,
     FieldMapping,
     NormalizedDataset,
@@ -75,6 +77,7 @@ from domain.tables import (  # noqa: E402
 )
 from domain.transformations import Transformation, transform_dataset  # noqa: E402
 from domain.validators import validate_plan, verify_requirements  # noqa: E402
+from domain.validators.requirements import merge_semantic_review  # noqa: E402
 from infrastructure.autocad.drawing_verifier import (  # noqa: E402
     _compare_geometry, compare_saved_values_to_source,
 )
@@ -2669,11 +2672,274 @@ check("every primitive kind is dispatched by the AutoLISP runner",
       all(f'"{kind}")' in RUNNER_SOURCE for kind in ENTITIES_PER_PRIMITIVE),
       str([kind for kind in ENTITIES_PER_PRIMITIVE
            if f'"{kind}")' not in RUNNER_SOURCE]))
+check("the recorded prompt version is the prompt actually in use",
+      VERSIONS["prompt"] == PROMPT_VERSION, f'{VERSIONS["prompt"]} vs {PROMPT_VERSION}')
 check("every AutoLISP library file the loader lists is actually loaded",
       all(f'"{rel}"' in LOADER_SOURCE
           for rel in LIBRARY_FILES if rel != "loader.lsp"),
       str([rel for rel in LIBRARY_FILES
            if rel != "loader.lsp" and f'"{rel}"' not in LOADER_SOURCE]))
+
+section("14. A requirement's stated values are drawn")
+
+from domain.validators.stated_values import (  # noqa: E402
+    check_stated_values, realised_quantities, stated_quantities,
+)
+
+
+def stated_plan(requirement_text, operations, coverage_kinds=None):
+    return DrawingPlan.model_validate({
+        "job_id": JOB, "drawing_name": "Stated", "datasets": [],
+        "planner": {"mode": "replay", "prompt_version": "x", "tool_schema_version": "x"},
+        "output": {"dwg_name": "s.dwg"},
+        "requirements": [{
+            "id": "R1", "text": requirement_text, "kind": "geometry",
+            "origin": "prompt", "mandatory": True,
+        }],
+        "operations": [{"id": "L", "type": "create_layer", "name": "C"}] + operations,
+    })
+
+
+def stated_findings(requirement_text, operations):
+    plan = stated_plan(requirement_text, operations)
+    return check_stated_values(plan, expand_plan(plan, {}, SETTINGS.standards()))
+
+
+# ---- what counts as a stated quantity ------------------------------------ #
+# A false failure on a correct drawing would be a reason to switch the check
+# off, so a number inside an identifier or a ratio states no dimension.
+for text, expected in [
+    ("Draw the plate outline as a rectangle 420 mm by 300 mm.", [420.0, 300.0]),
+    ("Hatch the section with ANSI31 pattern at scale 8.", [8.0]),
+    ("Put the title 'BEARING PLATE BP-12' on the drawing.", []),
+    ("Draw the plate at scale 1:5 on sheet A1.", []),
+    ("Show section A-A.", []),
+    ("Place 8 holes starting at 22.5 degrees.", [22.5, 8.0]),
+    ("Draw one outline and label it.", []),
+]:
+    check(f"stated quantities of {text[:44]!r}", stated_quantities(text) == expected,
+          str(stated_quantities(text)))
+
+# ---- a value is credited only to a reading that exists ------------------- #
+hexagon = [{"id": "boss", "type": "draw_polygon", "layer": "C", "satisfies": ["R1"],
+            "center": [210, 150], "sides": 6, "radius": 45,
+            "radius_measures": "to_edge"}]
+check("a boss drawn 90 across flats satisfies a requirement stating 90",
+      stated_findings("Draw the hexagonal boss 90 mm across flats at (210,150).",
+                      hexagon) == [])
+check("the same requirement fails when the boss is drawn to the wrong size",
+      [f["missing"] for f in stated_findings(
+          "Draw the hexagonal boss 90 mm across flats at (210,150).",
+          [{**hexagon[0], "radius": 30}])] == [[90.0]])
+centre = realised_quantities(
+    expand_plan(stated_plan("draw the boss", hexagon), {},
+                SETTINGS.standards()).primitives)
+check("the centre of a shape is a realised quantity, read as its centre",
+      "centre" in centre[210.0], f"{centre.get(210.0)}")
+check("a polar array expresses the circle its copies sit on",
+      realised_quantities(expand_plan(stated_plan("draw the holes", [
+          {"id": "holes", "type": "array_pattern", "layer": "C",
+           "satisfies": ["R1"],
+           "shape": {"shape": "circle", "center": [320, 150], "radius": 13},
+           "placement": {"pattern": "polar", "center": [210, 150],
+                         "count": 8, "fill_angle": 360}}]),
+          {}, SETTINGS.standards()).primitives).get(220.0, "")
+      == "the pitch circle diameter of holes")
+
+# A live job drew one bolt hole where the requirement said eight on a 220
+# pitch circle. Every other stage passed: something was drawn, and it matched
+# the plan.
+one_hole = [{"id": "holes", "type": "draw_circle", "layer": "C",
+             "satisfies": ["R1"], "center": [320, 150], "radius": 13}]
+finding = stated_findings(
+    "Draw every bolt hole on the pitch circle diameter 220 mm, 8 holes, "
+    "each hole diameter 26 mm.", one_hole)
+check("one hole drawn where eight were stated is reported",
+      len(finding) == 1 and set(finding[0]["missing"]) == {220.0, 8.0},
+      str(finding))
+check("the hole diameter that WAS drawn is credited, from the radius",
+      finding[0]["matched"].get("26", "").startswith("the diameter"),
+      str(finding[0]["matched"]))
+eight_holes = [{"id": "holes", "type": "array_pattern", "layer": "C",
+                "satisfies": ["R1"],
+                "shape": {"shape": "circle", "center": [320, 150], "radius": 13},
+                "placement": {"pattern": "polar", "center": [210, 150],
+                              "count": 8, "fill_angle": 360}}]
+check("eight holes on the stated pitch circle satisfy the same requirement",
+      stated_findings(
+          "Draw every bolt hole on the pitch circle diameter 220 mm, 8 holes, "
+          "each hole diameter 26 mm.", eight_holes) == [],
+      str(stated_findings(
+          "Draw every bolt hole on the pitch circle diameter 220 mm, 8 holes, "
+          "each hole diameter 26 mm.", eight_holes)))
+
+# ---- arcs, sweeps and measured lengths ----------------------------------- #
+# A stated first-bolt angle is a bearing from the array centre. Recording only
+# the sweep offsets made a correctly started bolt group fail the check.
+bolt_group = [{"id": "holes", "type": "array_pattern", "layer": "C",
+               "satisfies": ["R1"],
+               "shape": {"shape": "circle",
+                         "center": point_on_circle([210, 150], 110, 22.5),
+                         "radius": 13},
+               "placement": {"pattern": "polar", "center": [210, 150],
+                             "count": 8, "fill_angle": 360,
+                             "rotate_items": False}}]
+check("a bolt group started at the stated angle expresses that angle",
+      stated_findings(
+          "Draw every bolt hole on the pitch circle diameter 220 mm, 8 holes, "
+          "bolt diameter 26 mm, first bolt angle 22.5 degrees.", bolt_group) == [],
+      str(stated_findings(
+          "Draw every bolt hole on the pitch circle diameter 220 mm, 8 holes, "
+          "bolt diameter 26 mm, first bolt angle 22.5 degrees.", bolt_group)))
+check("a bolt group started at the wrong angle still fails",
+      [f["missing"] for f in stated_findings(
+          "Draw every bolt hole on the pitch circle diameter 220 mm, 8 holes, "
+          "bolt diameter 26 mm, first bolt angle 22.5 degrees.",
+          [{**bolt_group[0],
+            "shape": {"shape": "circle", "center": [320, 150], "radius": 13}}])]
+      == [[22.5]])
+check("a rectangular array records no bearing it cannot have",
+      all("bearing" not in (p.derivation or {}) for p in primitives_of(
+          [{"id": "a", "type": "array_pattern", "layer": "C",
+            "shape": {"shape": "circle", "center": [0, 0], "radius": 5},
+            "placement": {"pattern": "rectangular", "rows": 2, "columns": 2,
+                          "row_spacing": 40, "column_spacing": 40}}],
+          kinds=["draw_circle"])))
+check("an arc sweep is credited from the included angle",
+      stated_findings("Draw the fillet as a 135 degree arc of radius 90.",
+                      [{"id": "a", "type": "draw_arc", "layer": "C",
+                        "satisfies": ["R1"], "center": [0, 0], "radius": 90,
+                        "start_angle": 0, "end_angle": 135}]) == [])
+check("a semicircular end is credited from a bulge of 1.0",
+      stated_findings("Close the slot with 180 degree ends 120 mm apart.",
+                      [{"id": "s", "type": "draw_polyline", "layer": "C",
+                        "satisfies": ["R1"],
+                        "points": [[0, 0], [120, 0], [120, 24], [0, 24]],
+                        "closed": True, "bulges": [0, 1.0, 0, 1.0]}]) == [])
+check("a shallower end sweep does not pass as a semicircle",
+      [f["missing"] for f in stated_findings(
+          "Close the slot with 180 degree ends 120 mm apart.",
+          [{"id": "s", "type": "draw_polyline", "layer": "C",
+            "satisfies": ["R1"],
+            "points": [[0, 0], [120, 0], [120, 24], [0, 24]],
+            "closed": True, "bulges": [0, 0.5, 0, 0.5]}])] == [[180.0]])
+# Two live runs ended on "requires distinct endpoints on each segment": the
+# model closed the slot by repeating its first vertex, which the expander
+# already tolerated and the model refused.
+closed_twice = {"id": "s", "type": "draw_polyline", "layer": "C",
+                "satisfies": ["R1"],
+                "points": [[150, 28], [270, 28], [270, 52], [150, 52], [150, 28]],
+                "closed": True, "bulges": [0, 1.0, 0, 1.0, 0]}
+normalised = TypeAdapter(Operation).validate_python(closed_twice)
+check("a closed outline that repeats its first vertex is normalised, not refused",
+      len(normalised.points) == 4 and normalised.bulges == [0.0, 1.0, 0.0, 1.0])
+check("the normalised slot still draws its semicircular ends",
+      stated_findings("Close the slot with 180 degree ends 120 mm apart.",
+                      [closed_twice]) == [])
+check("an array shape normalises its closure the same way",
+      len(TypeAdapter(Operation).validate_python(
+          {"id": "a", "type": "array_pattern", "layer": "C",
+           "shape": {"shape": "polyline", "closed": True,
+                     "points": [[0, 0], [10, 0], [10, 10], [0, 0]]},
+           "placement": {"pattern": "rectangular", "rows": 1, "columns": 2,
+                         "column_spacing": 50}}).shape.points) == 3)
+check("a genuine zero-length segment is still refused",
+      not _ok(lambda: TypeAdapter(Operation).validate_python(
+          {"id": "z", "type": "draw_polyline", "layer": "C", "closed": True,
+           "points": [[0, 0], [10, 0], [10, 0], [0, 10]], "bulges": [0, 1, 0, 1]})))
+check("a dimension is credited from the distance it measures",
+      stated_findings("Dimension the plate overall length 420 mm.",
+                      [{"id": "d", "type": "add_dimension", "layer": "C",
+                        "satisfies": ["R1"], "kind": "linear_horizontal",
+                        "start": [0, 0], "end": [420, 0], "dim_line": [0, -25]}]) == [])
+
+# ---- the check stays out of the way where it has nothing to say ---------- #
+check("a requirement stating no quantity produces no finding",
+      stated_findings("Label the detail.",
+                      [{"id": "t", "type": "add_text", "layer": "C",
+                        "satisfies": ["R1"], "position": [0, 0],
+                        "text": "DETAIL A", "height": 5}]) == [])
+unclaimed = stated_plan("Draw the 500 mm wide plinth.", [])
+check("a requirement nothing claims is left to the coverage stage",
+      check_stated_values(unclaimed,
+                          expand_plan(unclaimed, {}, SETTINGS.standards())) == [])
+optional = stated_plan("Draw the 500 mm wide plinth.",
+                       [{"id": "p", "type": "draw_rectangle", "layer": "C",
+                         "satisfies": ["R1"], "corner1": [0, 0], "corner2": [9, 9]}])
+optional.requirements[0].mandatory = False
+check("an optional requirement is not checked for its stated values",
+      check_stated_values(optional,
+                          expand_plan(optional, {}, SETTINGS.standards())) == [])
+
+# ---- geometry drawn twice ------------------------------------------------ #
+# A live job drew an explicit circle on top of one of its eight array holes,
+# to hang a diameter dimension on, leaving nine circles where the source
+# states eight. Each circle matched its own primitive, so nothing objected.
+doubled = stated_plan("Draw 8 holes of 26 mm diameter on a 220 mm pitch circle.", [
+    {"id": "holes", "type": "array_pattern", "layer": "C", "satisfies": ["R1"],
+     "shape": {"shape": "circle", "center": [320, 150], "radius": 13},
+     "placement": {"pattern": "polar", "center": [210, 150], "count": 8,
+                   "fill_angle": 360, "rotate_items": False}},
+    {"id": "one_hole", "type": "draw_circle", "layer": "C", "satisfies": ["R1"],
+     "center": [320, 150], "radius": 13},
+])
+doubled_report = verify_requirements(
+    doubled, expand_plan(doubled, {}, SETTINGS.standards()), {}, SETTINGS.standards())
+check("geometry drawn twice on one layer is reported",
+      any("same draw_circle at the same place" in problem
+          for problem in doubled_report.contradictions),
+      str(doubled_report.contradictions))
+check("drawing it twice fails the report, so a correction is driven",
+      not doubled_report.passed)
+single = stated_plan("Draw 8 holes of 26 mm diameter on a 220 mm pitch circle.",
+                     [doubled.operations[1].model_dump()])
+check("the same array without the duplicate is not reported",
+      verify_requirements(single, expand_plan(single, {}, SETTINGS.standards()),
+                          {}, SETTINGS.standards()).contradictions == [])
+labels = stated_plan("Label the two holes 20 mm apart.", [
+    {"id": "a", "type": "add_text", "layer": "C", "satisfies": ["R1"],
+     "position": [0, 0], "text": "H1", "height": 5},
+    {"id": "b", "type": "add_text", "layer": "C", "satisfies": ["R1"],
+     "position": [0, 0], "text": "H2", "height": 5},
+])
+check("two different labels at one point are not called duplicates",
+      verify_requirements(labels, expand_plan(labels, {}, SETTINGS.standards()),
+                          {}, SETTINGS.standards()).contradictions == [])
+
+# ---- the report carries it, and the AI feedback names it ----------------- #
+wrong = stated_plan("Draw the hexagonal boss 90 mm across flats at (210,150).",
+                    [{**hexagon[0], "radius": 30}])
+report = verify_requirements(wrong, expand_plan(wrong, {}, SETTINGS.standards()),
+                             {}, SETTINGS.standards())
+check("the requirement report carries the stated-value finding",
+      len(report.stated_values) == 1)
+check("the AI feedback says the stated value was not drawn",
+      "stated value not drawn" in report.as_feedback()
+      and "90" in report.as_feedback(), report.as_feedback()[:200])
+check("an unrealised stated value fails the report, so a correction is driven",
+      not report.passed)
+check("the feedback says to fix the geometry, not the requirement text",
+      "changing the operations, not the requirement text" in report.as_feedback())
+check("the same unrealised value twice is one failure, so correction stops",
+      report.signature() == verify_requirements(
+          wrong, expand_plan(wrong, {}, SETTINGS.standards()), {},
+          SETTINGS.standards()).signature())
+right = stated_plan("Draw the hexagonal boss 90 mm across flats at (210,150).", hexagon)
+right_report = verify_requirements(
+    right, expand_plan(right, {}, SETTINGS.standards()), {}, SETTINGS.standards())
+check("a correctly drawn requirement raises no stated-value finding",
+      right_report.stated_values == [])
+check("fixing the geometry is scored as progress over leaving it wrong",
+      right_report.progress() > report.progress())
+# A semantic verdict is judgement about prose; this finding is arithmetic, so
+# the AI pass must not be able to wave it away.
+waved = verify_requirements(wrong, expand_plan(wrong, {}, SETTINGS.standards()),
+                            {}, SETTINGS.standards())
+merge_semantic_review(waved, {item.requirement_id: {"status": "satisfied",
+                                                    "reason": "looks right"}
+                              for item in waved.coverage})
+check("the semantic pass cannot resolve an unrealised stated value",
+      not waved.passed and len(waved.stated_values) == 1)
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pc2-job", type=Path, help="Also verify an exported PC2 job.")

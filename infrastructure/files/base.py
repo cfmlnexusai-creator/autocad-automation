@@ -155,6 +155,16 @@ def build_sheet_inspection(
     flat_preamble = [c for r in preamble for c in r]
     header_cells = rows[header_row - 1] if header_row else []
 
+    profiles = profile_columns(rows, header_row)
+    data_rows = max(len(rows) - (header_row or 0), 0)
+    # Complete only when the samples really do account for every data row in
+    # every column. A sheet with more rows than MAX_PROFILE_SAMPLES, or with a
+    # column holding blanks the samples skip, is still a sample.
+    values_complete = bool(profiles) and data_rows <= MAX_PROFILE_SAMPLES and all(
+        len(column.sample_values) >= min(column.non_empty, data_rows)
+        for column in profiles
+    )
+
     return SheetInspection(
         name=name,
         rows=len(rows),
@@ -163,8 +173,9 @@ def build_sheet_inspection(
         header_candidates=candidates,
         merged_cells=merged or [],
         preamble=preamble[:10],
-        column_profiles=profile_columns(rows, header_row),
+        column_profiles=profiles,
         unit_hints=detect_unit_hints(flat_preamble + list(header_cells)),
+        values_complete=values_complete,
     )
 
 

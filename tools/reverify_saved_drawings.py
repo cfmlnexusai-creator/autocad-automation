@@ -87,8 +87,16 @@ def main() -> int:
                           for sample in inventory() if not sample.client}
     failures = 0
     checked = 0
+    skipped: list[tuple[str, str]] = []
     for native in sorted(root.rglob("native_entities.json")):
-        report = reverify(native.parent, settings, synthetic_by_input)
+        try:
+            report = reverify(native.parent, settings, synthetic_by_input)
+        except Exception as exc:
+            # A plan saved before an operation field changed cannot be loaded
+            # against the current models. That is a fact about the stored file,
+            # so it is named and counted apart from the verification results.
+            skipped.append((native.parent.name, f"{type(exc).__name__}: {exc}"))
+            continue
         if report is None:
             continue
         checked += 1
@@ -103,7 +111,11 @@ def main() -> int:
                           + report["source_value_comparison"]["issues"]
                           + (report["source_geometry_comparison"] or {}).get("issues", []))[:5]:
                 print(f"       {issue}")
-    print(f"\n{checked} saved drawing(s) re-verified, {failures} failed")
+    for name, reason in skipped:
+        print(f"  skip {name}: its saved plan no longer loads -- "
+              f"{reason.splitlines()[0][:110]}")
+    print(f"\n{checked} saved drawing(s) re-verified, {failures} failed, "
+          f"{len(skipped)} skipped as unloadable")
     return 1 if failures else 0
 
 

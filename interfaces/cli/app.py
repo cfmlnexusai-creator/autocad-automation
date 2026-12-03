@@ -105,6 +105,14 @@ def print_requirements(requirements: RequirementReport | None) -> None:
             print(f"         {item.note}  ({item.method})")
     for problem in requirements.contradictions:
         print(f"    CONTRADICTION  {problem}")
+    # A requirement's own stated values. Shown separately from its coverage
+    # status, because a requirement whose entities were counted can still be
+    # drawn to the wrong size, and the counting rule has no way to say so.
+    for finding in requirements.stated_values:
+        missing = ", ".join(f"{value:g}" for value in finding["missing"])
+        print(f"    CHECK {finding['requirement_id']:<4} states {missing}, "
+              f"which nothing drawn for it expresses")
+        print(f"         {finding['text'][:66]}")
     if requirements.unmapped_operations:
         print("    operations serving no stated requirement: "
               f"{requirements.unmapped_operations[:8]}")

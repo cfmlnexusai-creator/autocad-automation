@@ -264,6 +264,11 @@ class RequirementReport(BaseModel):
     #: Capability invariants verified from source provenance: operation type,
     #: dataset, source record, source field, expected and actual value.
     invariants: list[dict] = Field(default_factory=list)
+    #: Quantities a mandatory requirement states that no geometry drawn for it
+    #: expresses. Advisory: it is precise enough to act on and not yet precise
+    #: enough to gate on, because a stated size that happens to equal an
+    #: incidental side length is credited.
+    stated_values: list[dict] = Field(default_factory=list)
 
     @property
     def satisfied(self) -> list[RequirementCoverage]:
@@ -284,12 +289,23 @@ class RequirementReport(BaseModel):
         return out
 
     def signature(self) -> frozenset:
-        return frozenset((item.requirement_id, item.status, item.note)
-                         for item in self.coverage if item.mandatory and item.status != "satisfied")
+        """Identity of this failure, so a correction making no progress stops.
 
-    def progress(self) -> tuple[int, int, int]:
+        Includes the stated-value findings: without them, two rounds of the
+        same unrealised dimension would read as two different failures and the
+        loop would keep paying for another attempt.
+        """
+        return frozenset(
+            [(item.requirement_id, item.status, item.note)
+             for item in self.coverage if item.mandatory and item.status != "satisfied"]
+            + [(finding["requirement_id"], "stated_value",
+                ",".join(f"{value:g}" for value in finding["missing"]))
+               for finding in self.stated_values]
+        )
+
+    def progress(self) -> tuple[int, int, int, int]:
         return (sum(item.mandatory for item in self.satisfied), -len(self.contradictions),
-                -sum(item.mandatory for item in self.gaps))
+                -sum(item.mandatory for item in self.gaps), -len(self.stated_values))
 
     def as_feedback(self) -> str:
         """Rendered for the AI when a plan has to be completed."""
@@ -315,6 +331,27 @@ class RequirementReport(BaseModel):
                 lines.append(f"    evidence: {line}")
             if item.operation_ids:
                 lines.append(f"    Claiming operations: {item.operation_ids}")
+        for finding in self.stated_values:
+            lines.append(
+                f"- {finding['requirement_id']} [stated value not drawn]: "
+                f"{finding['text']}"
+            )
+            lines.append(
+                # The correction path holds the requirement contract fixed, so
+                # offering to restate the requirement sent the planner into
+                # resubmitting a plan that was rejected for changing it.
+                "    Fix the geometry so it expresses the stated value. The "
+                "requirements are fixed during a correction, so this is resolved "
+                "by changing the operations, not the requirement text."
+            )
+            lines.append(f"    {finding['note']}")
+            if finding.get("matched"):
+                lines.append(
+                    "    Values that were found: "
+                    + ", ".join(f"{value} as {how}"
+                                for value, how in sorted(finding["matched"].items()))
+                )
+            lines.append(f"    Claiming operations: {finding['operation_ids']}")
         for problem in self.contradictions:
             lines.append(f"- contradiction: {problem}")
         return "\n".join(lines)

@@ -178,6 +178,100 @@ def register(mcp) -> None:
             return _err(str(exc))
 
     @mcp.tool()
+    def calculate_point_on_circle(
+        center: list[float], angle: float,
+        radius: float | None = None, diameter: float | None = None,
+    ) -> dict[str, Any]:
+        """The exact point at an angle on a circle, with the circle's sizes.
+
+        Give a radius or a diameter, not both. Use this for the first item of a
+        polar arrangement -- a bolt circle, a ring of piles, radial bars -- then
+        place the rest with one array_pattern using a polar placement about the
+        same centre.
+
+        Args:
+            center: [x, y] centre of the circle.
+            angle: Degrees counter-clockwise from +X.
+            radius: Circle radius. Give this or diameter.
+            diameter: Circle diameter, e.g. a stated pitch circle diameter.
+        """
+        if (radius is None) == (diameter is None):
+            return _err("Give exactly one of radius or diameter.")
+        try:
+            size = float(radius) if radius is not None else float(diameter) / 2.0
+            if size <= 0:
+                return _err("The circle must have a positive size.")
+            return _ok(
+                point=geo.point_on_circle(center, size, angle),
+                radius=size,
+                diameter=size * 2.0,
+                center=[float(center[0]), float(center[1])],
+                angle=float(angle),
+            )
+        except Exception as exc:
+            return _err(str(exc))
+
+    @mcp.tool()
+    def calculate_polar_positions(
+        center: list[float], count: int, angle: float = 0.0,
+        radius: float | None = None, diameter: float | None = None,
+        fill_angle: float = 360.0,
+    ) -> dict[str, Any]:
+        """Every position in a polar arrangement, and the array rule that draws it.
+
+        Returns the positions so they can be checked, and `array_pattern` so the
+        drawing is one operation rather than one per item: Python then recomputes
+        every placement from the rule, and the count and the pitch circle stay
+        stated values that verification can check.
+
+        Args:
+            center: [x, y] centre of the arrangement.
+            count: How many items.
+            angle: Degrees to the first item, counter-clockwise from +X.
+            radius: Radius to the items. Give this or diameter.
+            diameter: Diameter of the circle the items sit on.
+            fill_angle: Total sweep in degrees. 360 spaces them all the way round.
+        """
+        if (radius is None) == (diameter is None):
+            return _err("Give exactly one of radius or diameter.")
+        try:
+            size = float(radius) if radius is not None else float(diameter) / 2.0
+            if size <= 0:
+                return _err("The arrangement must have a positive radius.")
+            if count < 1:
+                return _err("count must be at least 1.")
+            first = geo.point_on_circle(center, size, angle)
+            offsets = geo.polar_array_angles(int(count), float(fill_angle))
+            positions = [
+                geo.point_on_circle(center, size, float(angle) + offset)
+                for offset in offsets
+            ]
+            return _ok(
+                positions=positions,
+                first_position=first,
+                angles=[float(angle) + offset for offset in offsets],
+                radius=size,
+                diameter=size * 2.0,
+                array_pattern={
+                    "shape_position": first,
+                    "placement": {
+                        "pattern": "polar",
+                        "center": [float(center[0]), float(center[1])],
+                        "count": int(count),
+                        "fill_angle": float(fill_angle),
+                        "rotate_items": False,
+                    },
+                },
+                note=(
+                    "Draw this with one array_pattern: put the shape at "
+                    "first_position and use the placement shown. Do not emit one "
+                    "operation per position."
+                ),
+            )
+        except Exception as exc:
+            return _err(str(exc))
+
+    @mcp.tool()
     def calculate_bounding_box(points: list[list[float]]) -> dict[str, Any]:
         """Bounding box [min_x, min_y, max_x, max_y] of a list of points.
 

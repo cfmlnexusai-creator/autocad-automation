@@ -627,6 +627,17 @@ def expand_plan(
                 raise PlanExpansionError(f"operation {op.id}: {exc}") from exc
             origin = (op.placement.center[:2]
                       if op.placement.pattern == "polar" else [0.0, 0.0])
+            # Where the shape starts, for a polar array. A stated first-bolt
+            # angle is a bearing from the array centre, and the sweep offsets
+            # alone cannot express it.
+            start_bearing = None
+            if op.placement.pattern == "polar":
+                anchor = getattr(shape, "center", None) or getattr(shape, "position", None)
+                if anchor is not None:
+                    start_bearing = math.degrees(math.atan2(
+                        anchor[1] - origin[1], anchor[0] - origin[0]
+                    )) % 360.0
+
             drawn: dict[str, int] = {}
             for offset, place_angle, item_angle, origin_note in placements:
                 provenance = {
@@ -637,6 +648,9 @@ def expand_plan(
                     "place_angle": place_angle,
                     "item_angle": item_angle,
                 }
+                if start_bearing is not None:
+                    provenance["start_bearing"] = round(start_bearing, 9)
+                    provenance["bearing"] = round((start_bearing + place_angle) % 360.0, 9)
                 if shape.shape == "polyline":
                     params = {
                         "points": [_place(p, offset, place_angle, origin)

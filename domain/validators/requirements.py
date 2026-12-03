@@ -31,6 +31,7 @@ from domain.validators.invariants import (
 )
 from domain.models.operations import PRIMITIVE_KINDS_BY_OPERATION
 from domain.models.program import ENTITIES_PER_PRIMITIVE
+from domain.validators.stated_values import check_stated_values
 from domain.models import (
     DrawingPlan,
     ExecutionProgram,
@@ -199,6 +200,41 @@ def verify_table_integrity(plan, program, datasets: dict, standards: dict | None
             "overflow": layout.overflows[:20],
         })
     return findings
+
+
+def coincident_geometry(program) -> list[str]:
+    """Identical geometry of one kind on one layer, named by both operations.
+
+    Compared on the parameters that place and size an entity, so two labels
+    with different text at one point are not reported, and the same label
+    drawn twice is.
+    """
+    seen: dict[tuple, str] = {}
+    problems: list[str] = []
+    for primitive in program.primitives:
+        if primitive.kind in _NON_DRAWING:
+            continue
+        params = primitive.params or {}
+        shape = tuple(
+            sorted(
+                (key, repr(value)) for key, value in params.items()
+                if key not in ("text_height", "leader_length")
+            )
+        )
+        key = (primitive.kind, primitive.layer, shape)
+        first = seen.get(key)
+        if first is None:
+            seen[key] = primitive.plan_operation_id
+        elif len(problems) < 20:
+            where = (f"{first} and {primitive.plan_operation_id}"
+                     if first != primitive.plan_operation_id
+                     else f"{first} twice")
+            problems.append(
+                f"{where} draw the same {primitive.kind} at the same place on "
+                f"layer {primitive.layer!r}. Remove the duplicate; two entities "
+                "on top of each other print as one and are counted as two."
+            )
+    return problems
 
 
 def verify_requirements(
@@ -554,9 +590,12 @@ def verify_requirements(
     mandatory_gaps = [
         c for c in coverage if c.mandatory and c.status != "satisfied"
     ]
-    passed = not mandatory_gaps and not contradictions
+    contradictions.extend(coincident_geometry(program))
 
+    stated = check_stated_values(plan, program)
+    passed = not mandatory_gaps and not contradictions and not stated
     return RequirementReport(
+        stated_values=stated,
         job_id=plan.job_id,
         plan_hash=plan.plan_hash(),
         passed=passed,
@@ -596,5 +635,9 @@ def merge_semantic_review(
         c for c in report.coverage if c.mandatory and c.status in ("partial", "missing")
     ]
     still_unverified = [c for c in report.coverage if c.mandatory and c.status == "unverifiable"]
-    report.passed = not mandatory_gaps and not report.contradictions and not still_unverified
+    # A semantic verdict is judgement about prose. An unrealised stated value is
+    # arithmetic over the drawn geometry, so the AI pass cannot wave it away --
+    # for the same reason a count that came up short stays short.
+    report.passed = (not mandatory_gaps and not report.contradictions
+                     and not still_unverified and not report.stated_values)
     return report

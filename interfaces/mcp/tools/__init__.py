@@ -24,6 +24,8 @@ PLANNING_SAFE_TOOLS: frozenset[str] = frozenset(
         "calculate_intersection",
         "calculate_rectangle_vertices",
         "calculate_grid_positions",
+        "calculate_point_on_circle",
+        "calculate_polar_positions",
         "calculate_bounding_box",
         # planning
         "get_supported_operations",

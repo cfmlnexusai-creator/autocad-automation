@@ -18,7 +18,7 @@ Two families of operation exist:
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Union
+from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
@@ -55,6 +55,33 @@ class DrawLine(BaseOperation):
     end: Point
 
 
+def _drop_repeated_closing_vertex(data: Any) -> Any:
+    """Normalise a closed outline that lists its first vertex again at the end.
+
+    That is how a closed boundary is written in most file formats, and it
+    describes the same geometry, so it is normalised rather than refused. The
+    final bulge goes with it: it belonged to the zero-length segment the
+    repeat created.
+    """
+    if not isinstance(data, dict) or not data.get("closed"):
+        return data
+    points = data.get("points")
+    if not isinstance(points, list) or len(points) < 3:
+        return data
+    first, last = points[0], points[-1]
+    try:
+        if tuple(first[:2]) != tuple(last[:2]):
+            return data
+    except (TypeError, IndexError):
+        return data
+    data = dict(data)
+    data["points"] = points[:-1]
+    bulges = data.get("bulges")
+    if isinstance(bulges, list) and len(bulges) == len(points):
+        data["bulges"] = bulges[:-1]
+    return data
+
+
 class DrawPolyline(BaseOperation):
     type: Literal["draw_polyline"]
     layer: str
@@ -63,17 +90,31 @@ class DrawPolyline(BaseOperation):
     bulges: list[FiniteFloat] | None = Field(
         default=None, description="One signed tan(sweep/4) per segment, including closure if closed.")
 
+    _normalise_closure = model_validator(mode="before")(
+        staticmethod(_drop_repeated_closing_vertex)
+    )
+
     @model_validator(mode="after")
     def check_bulges(self):
         if self.bulges is None:
             return self
         count = len(self.points) if self.closed else len(self.points) - 1
         if len(self.bulges) != count:
-            raise ValueError(f"Expected {count} bulge values")
+            raise ValueError(
+                f"Expected {count} bulge values for {len(self.points)} "
+                f"{'closed' if self.closed else 'open'} vertices, one per segment"
+            )
         pairs = zip(self.points, self.points[1:] + self.points[:1]) if self.closed else zip(
             self.points, self.points[1:])
-        if any(start[:2] == end[:2] for start, end in pairs):
-            raise ValueError("A polyline with bulges requires distinct endpoints on each segment")
+        repeated = [index for index, (start, end) in enumerate(pairs)
+                    if start[:2] == end[:2]]
+        if repeated:
+            raise ValueError(
+                "A polyline with bulges needs a non-zero segment between every "
+                f"pair of consecutive vertices; segment(s) {repeated} have the "
+                "same start and end. List each vertex once, and for a closed "
+                "outline do not repeat the first vertex at the end"
+            )
         return self
 
 
@@ -604,6 +645,10 @@ class ShapePolyline(BaseModel):
     points: list[Point] = Field(min_length=2, max_length=200)
     closed: bool = False
     bulges: list[FiniteFloat] | None = None
+
+    _normalise_closure = model_validator(mode="before")(
+        staticmethod(_drop_repeated_closing_vertex)
+    )
 
 
 class ShapeCircle(BaseModel):

@@ -44,6 +44,13 @@ class SheetInspection(BaseModel):
     )
     column_profiles: list[ColumnProfile] = Field(default_factory=list)
     unit_hints: list[str] = Field(default_factory=list)
+    values_complete: bool = Field(
+        default=False,
+        description=(
+            "True when the column sample_values are the whole sheet, not a "
+            "sample. Reading or normalising it again returns nothing new."
+        ),
+    )
 
 
 class FileInspection(BaseModel):

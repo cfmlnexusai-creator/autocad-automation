@@ -12,6 +12,19 @@ from dotenv import dotenv_values, load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 
+def _prompt_version() -> str:
+    """The runtime prompt version, read from the prompt itself.
+
+    Kept as a lookup rather than a literal: this read "planner-v2" while the
+    prompt in use was planner-v12, so the environment check reported a version
+    nothing had used for ten revisions. A trace that records the wrong prompt
+    version cannot explain a behaviour change.
+    """
+    from infrastructure.ai.prompts import PROMPT_VERSION
+
+    return PROMPT_VERSION
+
+
 #: Versions stamped into every plan and execution report.
 VERSIONS = {
     "app": "0.2.0-poc",
@@ -20,7 +33,7 @@ VERSIONS = {
     "mcp_contract": "2.0",
     "tool_schema": "2.0",
     "autolisp_library": "0.2.0",
-    "prompt": "planner-v2",
+    "prompt": _prompt_version(),
     "standards": "1.0",
 }
 
@@ -53,7 +66,12 @@ class Settings:
     openai_base_url: str | None = None
     openai_timeout_s: float = 120.0
     #: Bounds on the planning loop, so a confused model cannot spend forever.
-    max_tool_calls: int = 24
+    # A complex drawing is the product objective, and a complex source file has
+    # a sheet per component: a bearing plate with eight component sheets and
+    # nine requirements reached its submission with one call left, three live
+    # runs in a row, and got the bolt circle wrong each time. Raised for the
+    # drawings this is actually for; MAX_TOOL_CALLS still caps it.
+    max_tool_calls: int = 40
     max_planning_rounds: int = 3
     max_clarification_turns: int = 3
     #: How many times the planner may be asked to complete an incomplete plan.

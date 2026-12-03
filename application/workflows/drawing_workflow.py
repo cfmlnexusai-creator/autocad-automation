@@ -236,9 +236,13 @@ class DrawingWorkflow:
                 "requirement_verification", lambda: self.execution.check_requirements(plan)
             )
 
+            # A stated value that nothing drawn expresses is as correctable as a
+            # coverage gap, and leaving it out of this condition meant the one
+            # finding that caught a wrong-sized drawing never got a round.
             while (
                 not requirements.passed
-                and (requirements.gaps or requirements.contradictions)
+                and (requirements.gaps or requirements.contradictions
+                     or requirements.stated_values)
                 and corrections < self.settings.max_requirement_corrections
             ):
                 feedback = requirements.as_feedback()
