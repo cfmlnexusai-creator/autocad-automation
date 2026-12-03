@@ -157,6 +157,7 @@ class TableRequirement(BaseModel):
     subtitle: str | None = None
     allow_subset: bool = Field(default=False, description="The user explicitly requested a subset.")
     origin: tuple[float, float] | None = None
+    origin_anchor: Literal["bottom_left", "top_left"] | None = None
     column_widths: list[float] | None = None
     row_height: float | None = Field(default=None, gt=0)
     text_height: float | None = Field(default=None, gt=0)

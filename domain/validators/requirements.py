@@ -336,6 +336,7 @@ def verify_requirements(
                     "title": (spec.title, op.title),
                     "subtitle": (spec.subtitle, op.subtitle),
                     "origin": (spec.origin, tuple(op.origin[:2])),
+                    "origin_anchor": (spec.origin_anchor, op.origin_anchor),
                     # Resolved widths, because a width Python computed to fit
                     # the content is still the width the drawing has.
                     "column_widths": (spec.column_widths,

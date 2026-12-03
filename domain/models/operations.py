@@ -178,6 +178,8 @@ class DrawGridFromData(BaseOperation):
     y_field: str
     axis: Literal["x", "y", "both"] = "both"
     tolerance: float = Field(default=0.0, ge=0)
+    extension: float = Field(default=0.0, ge=0, allow_inf_nan=False,
+                             description="Extra length beyond each perpendicular source extent.")
 
 
 class TableColumn(BaseModel):
@@ -210,8 +212,9 @@ class DrawTableFromData(BaseOperation):
 
     type: Literal["draw_table_from_data"]
     dataset: str
-    #: Lower-left corner of the table body.
+    #: Corner of the table grid selected by origin_anchor.
     origin: Point
+    origin_anchor: Literal["bottom_left", "top_left"] = "bottom_left"
     columns: list[TableColumn] = Field(min_length=1, max_length=40)
     row_height: float | None = Field(
         default=None, gt=0,

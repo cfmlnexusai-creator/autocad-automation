@@ -13,6 +13,7 @@ back as a revision request rather than being accepted or silently patched.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import ValidationError
@@ -208,7 +209,7 @@ class DrawingPlanner:
                 log.warning("rejected submission: %s", feedback["errors"])
                 return False, feedback
 
-            problems = self._pre_checks(draft, job_id)
+            problems = self._pre_checks(draft, job_id, prompt)
             if problems:
                 log.warning("rejected submission: %d pre-check problem(s)", len(problems))
                 return False, {
@@ -297,7 +298,7 @@ class DrawingPlanner:
                 candidate = _parse_draft(arguments)
             except ValidationError as exc:
                 return False, _schema_feedback(exc)
-            problems = self._pre_checks(candidate, job_id)
+            problems = self._pre_checks(candidate, job_id, prompt)
             if problems:
                 return False, {
                     "accepted": False, "reason": "validation_failed", "errors": problems
@@ -377,7 +378,9 @@ class DrawingPlanner:
                     problems.append(message)
         return problems
 
-    def _pre_checks(self, draft: PlanDraft, job_id: str | None = None) -> list[str]:
+    def _pre_checks(
+        self, draft: PlanDraft, job_id: str | None = None, user_prompt: str = ""
+    ) -> list[str]:
         problems: list[str] = []
         supported = set(operation_schemas())
 
@@ -388,6 +391,36 @@ class DrawingPlanner:
 
         if not draft.operations:
             problems.append("the plan has no operations and does not ask for clarification")
+
+        wording = user_prompt.casefold()
+        dimensions = [op for op in draft.operations if op.type == "add_dimension"]
+        two_axes = (
+            "overall dimensions" in wording and "horizontal" not in wording
+            and "vertical" not in wording
+        ) or all(word in wording for word in ("horizontal", "vertical", "dimensions"))
+        if two_axes:
+            axes = {
+                "horizontal" if op.start[1] == op.end[1] else "vertical"
+                for op in dimensions
+                if (op.start[0] == op.end[0]) != (op.start[1] == op.end[1])
+            }
+            missing = {"horizontal", "vertical"} - axes
+            if missing:
+                problems.append(
+                    f"Overall dimensions must cover both directions. Add the missing "
+                    f"{' and '.join(sorted(missing))} add_dimension operation(s) "
+                    "using the source extents and the requested offset."
+                )
+        for op in dimensions:
+            if "offset" not in wording:
+                continue
+            if (op.kind == "linear_horizontal" and op.dim_line[1] == op.start[1]) or (
+                op.kind == "linear_vertical" and op.dim_line[0] == op.start[0]
+            ):
+                problems.append(
+                    f"{op.id}: dim_line is on the measured edge. Offset Y for a "
+                    "horizontal dimension and X for a vertical dimension."
+                )
 
         # Requirements are not optional. Without them nothing can be checked for
         # completeness, and an incomplete drawing would pass unnoticed -- which
@@ -409,6 +442,20 @@ class DrawingPlanner:
             for claimed in op.satisfies
         }
         for requirement in draft.requirements:
+            if (requirement.mandatory and requirement.table is None
+                    and requirement.coverage is None and not resolve_invariants(requirement)
+                    and not any(requirement.id in op.satisfies and op.type != "create_layer"
+                                for op in draft.operations)):
+                hint = (
+                    " If this describes the same table, include its requested values in "
+                    "the existing table rule and consolidate the requirement there."
+                    if table_claims else ""
+                )
+                problems.append(
+                    f"{requirement.id}: no drawing operation claims this mandatory "
+                    f"requirement, {requirement.text!r}. Link it to the operation that "
+                    f"draws it or supply the correct typed rule.{hint}"
+                )
             if requirement.table and requirement.coverage:
                 problems.append(
                     f"{requirement.id} has a table rule for dataset "
@@ -450,6 +497,16 @@ class DrawingPlanner:
                     op for op in draft.operations
                     if requirement.id in op.satisfies and op.type != "create_layer"
                 ]
+                if (requirement.coverage.mode == "every_record" and len(claiming) == 1
+                        and claiming[0].type == "draw_polyline"
+                        and re.search(r"\b(?:one|single)\b[^.]*\bpolyline\b",
+                                      requirement.text, re.IGNORECASE)):
+                    problems.append(
+                        f"{requirement.id}: the request is for one polyline. Use "
+                        "coverage.mode='at_least_one' and retain the source dataset, "
+                        "all vertices in order, and the requested closure. "
+                        "The vertices are inputs to one entity."
+                    )
                 # A countable requirement claimed only by setup operations can
                 # only ever count zero, and the report then reads as missing
                 # geometry instead of a missing association.
@@ -482,6 +539,22 @@ class DrawingPlanner:
                     )
         for op in draft.operations:
             if op.type == "draw_table_from_data":
+                if (op.title and "text height" in wording
+                        and not re.search(r"\btitle(?: text)? height\b", wording)
+                        and op.title_height != op.text_height):
+                    problems.append(
+                        f"{op.id}: set title_height to the requested common text height "
+                        f"({op.text_height:g}) so the title uses the same size."
+                    )
+                if re.search(r"\btop[- ]left\s+(?:table\s+)?origin\b", wording):
+                    if op.origin_anchor != "top_left":
+                        problems.append(f"{op.id}: set origin_anchor='top_left', keeping the supplied coordinates.")
+                    for claim in op.satisfies:
+                        requirement = requirements.get(claim)
+                        if requirement and requirement.table and requirement.table.origin_anchor != "top_left":
+                            problems.append(
+                                f"{claim}: set table.origin_anchor='top_left' to record the requested corner."
+                            )
                 for claimed in op.satisfies:
                     requirement = requirements.get(claimed)
                     # A requirement stating a capability invariant has no table

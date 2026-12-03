@@ -373,10 +373,14 @@ def layout_for_table(op, records, standards: dict | None = None) -> TableLayout:
     if not 0.5 <= minimum <= 1.0:
         raise ValueError("table_min_text_width_factor must be between 0.5 and 1.0")
     row_height = resolved_row_height(op, standards)
+    header_height = op.header_height or row_height
+    x, y = op.origin[:2]
+    if op.origin_anchor == "top_left":
+        y -= len(records) * row_height + header_height
     return build_table_layout(
-        origin=op.origin, columns=[column.model_dump() for column in op.columns],
+        origin=(x, y), columns=[column.model_dump() for column in op.columns],
         records=records, row_height=row_height,
-        header_height=op.header_height or row_height, text_height=op.text_height,
+        header_height=header_height, text_height=op.text_height,
         cell_padding=op.cell_padding, show_row_separators=op.show_row_separators,
         show_column_separators=op.show_column_separators,
         show_outer_border=op.show_outer_border, title=op.title, subtitle=op.subtitle,

@@ -102,7 +102,7 @@ def _plan_extent(plan, datasets: dict, standards: dict | None = None
             row_height = resolved_row_height(op, standards)
             height = rows * row_height + (op.header_height or row_height)
             xs.extend([op.origin[0], op.origin[0] + width])
-            ys.extend([op.origin[1], op.origin[1] + height])
+            ys.extend([op.origin[1], op.origin[1] + (-height if op.origin_anchor == "top_left" else height)])
             continue
 
         if op.type in DATA_DRIVEN_OPERATIONS:
@@ -127,8 +127,14 @@ def _plan_extent(plan, datasets: dict, standards: dict | None = None
                 for record in dataset.records:
                     x, y = record.get(x_field), record.get(y_field)
                     if isinstance(x, (int, float)) and isinstance(y, (int, float)):
-                        xs.append(float(x))
-                        ys.append(float(y))
+                        if op.type == "draw_grid_from_data":
+                            dx = op.extension if op.axis in ("y", "both") else 0
+                            dy = op.extension if op.axis in ("x", "both") else 0
+                            xs.extend((x - dx, x + dx))
+                            ys.extend((y - dy, y + dy))
+                        else:
+                            xs.append(float(x))
+                            ys.append(float(y))
 
     if not xs or not ys:
         return None
@@ -303,7 +309,8 @@ def validate_plan(
             far_x = op.origin[0] + sum(
                 resolved_column_widths(op, dataset.records[:op.max_rows]))
             row_height = resolved_row_height(op, standards)
-            far_y = op.origin[1] + rows * row_height + (op.header_height or row_height)
+            height = rows * row_height + (op.header_height or row_height)
+            far_y = op.origin[1] + (-height if op.origin_anchor == "top_left" else height)
             if max(abs(far_x), abs(far_y)) > MAX_COORDINATE_MM:
                 issues.append(_issue(
                     "error", "TABLE_OUT_OF_RANGE", "Table extent exceeds drawing bounds.",
@@ -319,6 +326,18 @@ def validate_plan(
             issues.append(
                 _issue("warning", "DATASET_EMPTY", f"dataset {name!r} has no records", op.id)
             )
+        if op.type == "draw_grid_from_data" and any(
+            step.get("type") == "distinct"
+            and not {op.x_field, op.y_field}.issubset(step.get("fields") or ())
+            for step in dataset.transformations
+        ):
+            issues.append(_issue(
+                "error", "GRID_SPAN_SOURCE_FILTERED",
+                f"dataset {name!r} was reduced to distinct values without both grid axes. "
+                "Use the complete point dataset with both X and Y fields. "
+                "The grid operation deduplicates its axes and computes the entire span.",
+                op.id, operation_type=op.type, parameter="dataset", dataset=name,
+            ))
 
         # The payload check below only sees numbers the AI wrote. A coordinate
         # read from the client's file never appears there, so a source sheet in
@@ -341,11 +360,16 @@ def validate_plan(
                         f"{attr}={field!r} is not a finite number",
                         op.id, operation_type=op.type, parameter=attr, dataset=name,
                     ))
-                elif abs(float(value)) > MAX_COORDINATE_MM:
+                elif abs(float(value)) + (
+                    op.extension if op.type == "draw_grid_from_data" and (
+                        (attr == "x_field" and op.axis in ("y", "both"))
+                        or (attr == "y_field" and op.axis in ("x", "both"))
+                    ) else 0
+                ) > MAX_COORDINATE_MM:
                     issues.append(_issue(
                         "error", "COORDINATE_OUT_OF_RANGE",
                         f"dataset {name!r} source row {record.get('source_row')}: "
-                        f"{attr}={field!r} is {value:g}, beyond "
+                        f"{attr}={field!r} at {value:g} exceeds the drawing bounds "
                         f"{MAX_COORDINATE_MM:,.0f} {plan.units} -- check the units of "
                         "the source data, or set a field scale when normalizing it",
                         op.id, operation_type=op.type, parameter=attr, dataset=name,

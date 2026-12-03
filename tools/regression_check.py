@@ -37,6 +37,8 @@ from domain.exceptions import (  # noqa: E402
 )
 from infrastructure.ai.drawing_planner import DrawingPlanner  # noqa: E402
 from infrastructure.mcp.client import McpTool  # noqa: E402
+from infrastructure.files.json_reader import JsonReader  # noqa: E402
+from infrastructure.files.normalizer import normalize  # noqa: E402
 from infrastructure.ai.tool_orchestrator import (  # noqa: E402
     IDENTICAL_CALL_LIMIT, TRANSIENT_ERROR_CODES, ToolOrchestrator,
 )
@@ -277,6 +279,24 @@ for label, changed in (
         changed_plan, expand_plan(changed_plan, {"bars": BARS}), {"bars": BARS}
     )
     check(f"{label} fails table requirements", not changed_report.passed)
+
+top_table = table_plan(origin_anchor="top_left")
+top_request = requested.requirements[0].model_dump()
+top_request["table"]["origin"] = (0, 0)
+top_request["table"]["origin_anchor"] = "top_left"
+top_table.requirements = [Requirement.model_validate(top_request)]
+top_program = expand_plan(top_table, {"bars": BARS})
+top_edges = [point[1] for primitive in top_program.primitives
+             if primitive.kind == "draw_line"
+             for point in (primitive.params["start"], primitive.params["end"])]
+check("top-left table extends downward from the requested origin",
+      min(top_edges) == -170 and max(top_edges) == 0
+      and verify_requirements(top_table, top_program, {"bars": BARS}).passed)
+bottom_table = table_plan()
+bottom_table.requirements = top_table.requirements
+check("the table requirement rejects use of the wrong origin anchor",
+      not verify_requirements(bottom_table, expand_plan(bottom_table, {"bars": BARS}),
+                              {"bars": BARS}).passed)
 
 requested.requirements = [Requirement(id="R1", text="Review the general layout")]
 unresolved = verify_requirements(requested, expand_plan(requested, {"bars": BARS}), {"bars": BARS})
@@ -1036,6 +1056,83 @@ def geometry_plan(requirement_text="Preserve source values exactly.", **override
     )
 
 
+with tempfile.TemporaryDirectory() as singleton_dir:
+    singleton_file = Path(singleton_dir) / "part.json"
+    singleton_file.write_text(json.dumps({
+        "units": "mm",
+        "outline": {"x": -15, "y": 40, "width": 200, "height": 100},
+    }), encoding="utf-8")
+    reader = JsonReader()
+    outline = normalize(
+        name="outline", source_file=str(singleton_file), sheet="outline",
+        rows=reader.rows(str(singleton_file), "outline"), header_row=1,
+        fields=[FieldMapping(field=field, source_header=field, kind="number")
+                for field in ("x", "y", "width", "height")],
+    )
+    check("named JSON properties of one shape normalize as one record",
+          len(outline.records) == 1 and not outline.skipped_rows
+          and reader.rows(str(singleton_file))[1] == ["units", "mm"])
+    check("normalization exposes complete numeric bounds without reading previews",
+          outline.summary(sample=0)["numeric_ranges"]["width"] == {"min": 200, "max": 200})
+    outline_plan_data = geometry_plan().model_dump()
+    outline_plan_data["datasets"] = ["outline"]
+    outline_plan_data["operations"] = outline_plan_data["operations"][:2]
+    outline_plan_data["operations"][1].update(
+        dataset="outline", width_field="width", height_field="height", anchor="corner")
+    outline_plan_data["requirements"] = [{
+        "id": "R1", "kind": "geometry", "text": "Draw one closed rectangular outline.",
+        "coverage": {"dataset": "outline", "mode": "every_record",
+                     "entity_kinds": ["draw_rectangle"]},
+    }]
+    outline_plan = DrawingPlan.model_validate(outline_plan_data)
+    outline_program = expand_plan(outline_plan, {"outline": outline}, SETTINGS.standards())
+    outline_report = verify_requirements(
+        outline_plan, outline_program, {"outline": outline}, SETTINGS.standards())
+    check("one JSON object produces one source-sized closed rectangle",
+          outline_report.passed
+          and outline_report.coverage[0].expected == outline_report.coverage[0].actual == 1
+          and outline_program.primitives[-1].params == {
+              "points": [[-15.0, 40.0], [185.0, 40.0], [185.0, 140.0], [-15.0, 140.0]],
+              "closed": True,
+          })
+    polyline_data = outline_plan.model_dump()
+    polyline_data["operations"][1] = {
+        "id": "P1", "type": "draw_polyline", "layer": "GEO", "closed": True,
+        "points": [[0, 0], [200, 0], [100, 150], [0, 0]],
+        "satisfies": ["R1"],
+    }
+    polyline_data["requirements"][0].update(
+        text="Draw one closed polyline through the supplied vertices in order.",
+        coverage={"dataset": "outline", "mode": "every_record",
+                  "entity_kinds": ["draw_polyline"]})
+    polyline_plan = DrawingPlan.model_validate(polyline_data)
+    check("a closed polyline does not add a duplicate terminal vertex",
+          expand_plan(polyline_plan, {"outline": outline}).primitives[-1].params
+          == {"points": [[0, 0], [200, 0], [100, 150]], "closed": True})
+    draft = PlanDraft.model_validate({
+        "drawing_name": polyline_plan.drawing_name,
+        "operations": polyline_data["operations"],
+        "requirements": polyline_data["requirements"],
+        "datasets": ["outline"],
+    })
+    check("one polyline with vertex rows receives actionable coverage feedback",
+          any("coverage.mode='at_least_one'" in line for line in planner._pre_checks(draft)))
+    dimension_draft = draft.model_copy(deep=True)
+    dimension_draft.operations = PlanDraft.model_validate({
+        "drawing_name": "Dimension fixture",
+        "operations": [
+            {"id": "L1", "type": "create_layer", "name": "GEO", "color": 7},
+            {"id": "D1", "type": "add_dimension", "kind": "linear_horizontal",
+             "layer": "GEO", "start": [0, 0], "end": [200, 0], "dim_line": [-25, 0],
+             "satisfies": ["R1"]},
+        ],
+    }).operations
+    dimension_feedback = planner._pre_checks(
+        dimension_draft, user_prompt="Add overall dimensions with an offset of 25 mm.")
+    check("overall dimensions require both axes and an offset perpendicular to each edge",
+          any("missing vertical" in line for line in dimension_feedback)
+          and any("Offset Y" in line for line in dimension_feedback))
+
 geometry = geometry_plan()
 geometry_program = expand_plan(geometry, {"cols": COLUMNS_DATA}, SETTINGS.standards())
 geometry_report = verify_requirements(
@@ -1749,6 +1846,25 @@ check("grid uses every distinct axis and spans both source extents",
           {"start": [0.0, 0.0], "end": [24000.0, 0.0]},
           {"start": [0.0, 15000.0], "end": [24000.0, 15000.0]},
       ], str([p.params for p in full_grid_lines]))
+full_grid_data["operations"][1]["extension"] = 500
+extended_grid = DrawingPlan.model_validate(full_grid_data)
+extended_lines = [p for p in expand_plan(extended_grid, {"axes": GRID_LINES}).primitives
+                  if p.kind == "draw_line"]
+check("grid extension adds exactly the requested distance at both ends",
+      extended_lines[0].params == {"start": [0.0, -500.0], "end": [0.0, 15500.0]}
+      and extended_lines[-1].params == {
+          "start": [-500.0, 15000.0], "end": [24500.0, 15000.0]})
+axis_only = GRID_LINES.model_copy(update={
+    "transformations": [{"type": "distinct", "fields": ["x2"]}],
+})
+check("a grid refuses single-axis deduplication that can discard its perpendicular extent",
+      any(issue.code == "GRID_SPAN_SOURCE_FILTERED"
+          for issue in validate_plan(extended_grid, {"axes": axis_only},
+                                     SETTINGS.standards()).errors))
+full_grid_data["operations"][1]["extension"] = 1_000_000
+check("grid extensions cannot push endpoints outside drawing bounds",
+      not validate_plan(DrawingPlan.model_validate(full_grid_data), {"axes": GRID_LINES},
+                        SETTINGS.standards()).passed)
 
 mixed_grid_data = grid_plan().model_dump()
 mixed_grid_data["operations"][1].update(y1_field=None, y1=-100, y2_field=None, y2=15100)

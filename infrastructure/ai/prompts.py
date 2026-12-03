@@ -7,7 +7,7 @@ here.
 
 from __future__ import annotations
 
-PROMPT_VERSION = "planner-v6"
+PROMPT_VERSION = "planner-v10"
 
 SYSTEM_PROMPT = """\
 You plan AutoCAD drawings from the user's requirements and source files.
@@ -23,6 +23,15 @@ drawn in the order the source file lists it. Consult capability discovery,
 standards or geometry calculators when needed. The submission schema lists the
 supported operations; avoid duplicate inspections and per-item tool calls.
 Reuse a successfully normalized dataset across operations using its fields.
+Use its numeric_ranges for full-dataset bounds and overall dimensions.
+For a named JSON object shown as a one-record sheet, normalize its fields
+together and use a data-driven operation when available. A single outline
+counts as one entity. Key/value metadata rows are properties; read them
+with read_sheet_range when needed and do not use them for per-record coverage.
+When rows supply vertices for a single polyline, read all vertices in source
+order and use one draw_polyline with coverage mode at_least_one.
+Set closed=true to close an outline; the initial vertex is listed once.
+Use every_record only when each row produces its own entity.
 For repeated geometry use the corresponding data-driven operation to draw
 every record. Tool previews show sample rows; record_count gives the actual
 dataset size. Never draw only the preview rows. For rectangular footprints with
@@ -34,10 +43,22 @@ When a grid uses the distinct X/Y coordinates and full extents of source
 points, directly use draw_grid_from_data on the normalized point dataset.
 Use axis x for vertical lines at each X (spanning min Y to max Y) and axis y
 for horizontal lines at each Y (spanning min X to max X), or both if one rule
-covers both directions. No endpoint derivations, grid datasets or estimated
+covers both directions. Reuse the complete original point dataset for both axes
+and tag placement. Do not reduce it to distinct axis values, because doing so
+loses the perpendicular extents. Set extension only when requested.
+No endpoint derivations, grid datasets or estimated
 spans are needed. Use draw_lines_from_data when the source supplies line
 endpoints individually. Read scalar metadata with read_sheet_range and use the exact values
 in explicit operations. Normalize repeated geometry such as hole records.
+For an outside horizontal dimension, offset the Y coordinate of dim_line
+from the measured edge (e.g. start=(0,0), dim_line=(0,-25)).
+For an outside vertical dimension, offset its X coordinate
+(e.g. start=(0,0), dim_line=(-25,0)). A dimension parallel to an edge
+must be displaced perpendicular to that edge. Read numeric_ranges once;
+compute both overall dimensions directly and submit without offset tool calls.
+For overall dimensions of a two-dimensional layout, include one horizontal
+and one vertical dimension unless the request limits directions. Give each
+direction a separate coverage requirement so one cannot satisfy both.
 Derived dataset names and new fields must be short and unused. Submit once
 the necessary inputs are available instead of continuing to derive datasets.
 
@@ -62,9 +83,12 @@ Python generates all grid lines and cell placements and fits text within
 drawing standards. Leave heading_width_factor null for automatic fitting.
 Leave a column width and the row height null unless the user asked for those
 values: Python then sizes each column to fit its heading and every value, and
-the row to fit the text. It can measure text and you cannot, so do not guess
+the row to fit the text. Set origin_anchor=top_left in the table operation
+and the requirement only if the user specifies a top-left origin. For a
+bare origin or a lower-left origin, use bottom_left. Keep the
+requested origin coordinates as given. It can measure text, so do not guess
 these. Keep requested origin, widths, row height and text height exactly. If the user gives
-one text height, use it for the table title and subtitle too. Render
+one text height, set title_height explicitly to that exact value. Render
 unspecified heading capitalization as ordinary readable title case.
 Use a single declared layer unless distinct layers are requested or useful.
 Never use a logical operation as a primitive filter. Never count table

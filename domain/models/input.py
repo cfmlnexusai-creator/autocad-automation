@@ -193,6 +193,14 @@ class NormalizedDataset(BaseModel):
         return sorted({s.source_row for s in self.skipped})
 
     def summary(self, sample: int = 3) -> dict[str, Any]:
+        numeric_ranges = {}
+        for mapping in self.fields:
+            if mapping.kind != "number":
+                continue
+            numbers = [value for row in self.records
+                       if isinstance(value := row.get(mapping.field), (int, float))]
+            if numbers:
+                numeric_ranges[mapping.field] = {"min": min(numbers), "max": max(numbers)}
         return {
             "name": self.name,
             "source_file": self.source_file,
@@ -201,6 +209,7 @@ class NormalizedDataset(BaseModel):
             "units": self.units,
             "fields": self.field_names,
             "record_count": len(self.records),
+            "numeric_ranges": numeric_ranges,
             "skipped_rows": self.skipped_rows,
             "skipped_detail": [s.model_dump() for s in self.skipped[:5]],
             "duplicate_identifiers": self.duplicate_identifiers,

@@ -79,13 +79,19 @@ class DrawingPlan(BaseModel):
         for requirement in data["requirements"]:
             if requirement["table"] is None:
                 del requirement["table"]
-            elif requirement["table"]["source_record_count"] is None:
-                del requirement["table"]["source_record_count"]
+            else:
+                for key in ("source_record_count", "origin_anchor"):
+                    if requirement["table"][key] is None:
+                        del requirement["table"][key]
         for operation in data["operations"]:
             if operation["type"] == "draw_lines_from_data":
                 for axis in ("x1", "y1", "x2", "y2"):
                     if operation[axis] is None:
                         del operation[axis]
+            if operation["type"] == "draw_table_from_data" and operation["origin_anchor"] == "bottom_left":
+                del operation["origin_anchor"]
+            if operation["type"] == "draw_grid_from_data" and not operation["extension"]:
+                del operation["extension"]
         return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
     def plan_hash(self) -> str:

@@ -83,8 +83,11 @@ def expand_plan(
             emit(op.id, "draw_line", op.layer, {"start": op.start[:2], "end": op.end[:2]})
 
         elif kind == "draw_polyline":
+            points = [p[:2] for p in op.points]
+            if op.closed and len(points) > 2 and points[0] == points[-1]:
+                points.pop()
             emit(op.id, "draw_polyline", op.layer,
-                 {"points": [p[:2] for p in op.points], "closed": op.closed})
+                 {"points": points, "closed": op.closed})
 
         elif kind == "draw_rectangle":
             emit(op.id, "draw_rectangle", op.layer,
@@ -204,7 +207,7 @@ def expand_plan(
             }
             for axis in ("x", "y") if op.axis == "both" else (op.axis,):
                 span = axis_values["y" if axis == "x" else "x"]
-                low, high = min(span), max(span)
+                low, high = min(span) - op.extension, max(span) + op.extension
                 if low == high:
                     raise PlanExpansionError(
                         f"dataset {op.dataset!r}: grid at {axis} coordinates has no perpendicular span"

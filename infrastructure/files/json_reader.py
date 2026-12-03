@@ -1,8 +1,8 @@
 """JSON reader.
 
-Each array of objects found in the document becomes a sheet, with the object
-keys as the header row. Scalar top-level keys become a metadata sheet, so
-things like plate dimensions stated once are still visible to the AI.
+Arrays of objects become record sheets. Named flat objects also get a
+one-record sheet so fields describing a single item can be used together.
+The key/value metadata sheet preserves the original scalar lookup behavior.
 """
 
 from __future__ import annotations
@@ -58,16 +58,22 @@ def _collect(data: Any) -> dict[str, list[list[Any]]]:
 
     if isinstance(data, dict):
         scalars: list[list[Any]] = [["key", "value"]]
+        singletons: dict[str, list[list[Any]]] = {}
         for key, value in data.items():
             if isinstance(value, list) and value and all(isinstance(i, dict) for i in value):
                 sheets[key] = _tabulate(value)
             elif isinstance(value, dict):
                 for sub_key, sub_value in value.items():
                     scalars.append([f"{key}.{sub_key}", _scalar(sub_value)])
+                if key != META_SHEET and value and not any(
+                    isinstance(cell, (dict, list)) for cell in value.values()
+                ):
+                    singletons[key] = _tabulate([value])
             else:
                 scalars.append([key, _scalar(value)])
         if len(scalars) > 1:
             sheets[META_SHEET] = scalars
+        sheets.update(singletons)
         return sheets
 
     return {"data": [["value"], [_scalar(data)]]}
@@ -104,7 +110,7 @@ class JsonReader:
                 for name, rows in sheets.items()
             ],
             notes=[
-                "Arrays of objects become sheets; scalar keys are collected "
-                f"into a '{META_SHEET}' sheet of key/value rows."
+                "Arrays and named flat objects become record sheets. "
+                f"The '{META_SHEET}' key/value sheet lists individual properties."
             ],
         )
