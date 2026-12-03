@@ -28,6 +28,7 @@ from pydantic import TypeAdapter
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from application.services.dataset_service import DatasetStore  # noqa: E402
+from application.services.drafting_skills import load_skills, skill_context  # noqa: E402
 from application.services.execution_service import ExecutionService  # noqa: E402
 from application.services.plan_service import PlanService  # noqa: E402
 from config.settings import Settings  # noqa: E402
@@ -58,6 +59,7 @@ from domain.models import (  # noqa: E402
     TableRequirement,
 )
 from domain.operations import expand_plan  # noqa: E402
+from domain.pile_cap import PileCapPlanInput, compose_pile_cap_plan  # noqa: E402
 from domain.tables import (  # noqa: E402
     build_table_layout, format_cell, layout_for_table, required_column_width,
     resolved_column_widths, resolved_row_height,
@@ -65,7 +67,7 @@ from domain.tables import (  # noqa: E402
 from domain.transformations import Transformation, transform_dataset  # noqa: E402
 from domain.validators import validate_plan, verify_requirements  # noqa: E402
 from infrastructure.autocad.drawing_verifier import (  # noqa: E402
-    compare_saved_values_to_source,
+    _compare_geometry, compare_saved_values_to_source,
 )
 from domain.validators.invariants import (  # noqa: E402
     classify_invariant, classify_invariants, displayed_field, order_is_visible,
@@ -2121,6 +2123,55 @@ wrong_report = verify_requirements(
     {"bars": BARS}, SETTINGS.standards())
 check("a width the user asked for and did not get is caught", not wrong_report.passed)
 
+
+section("12. Engineering drafting")
+context, selected = skill_context("Reproduce the pile cap from the reference drawing.")
+check("runtime selects relevant skills and records their exact versions",
+      {item["id"] for item in selected} == {"pile-cap-detailing", "drawing-understanding"}
+      and all(len(item["sha256"]) == 64 for item in selected)
+      and "sheet-composition" not in context)
+check("declared runtime operations are present in the operation registry",
+      all(set(skill.operations) <= set(SUPPORTED_OPERATIONS) for skill in load_skills()))
+curve = geometry_plan().model_dump()
+curve["operations"][1] = {
+    "id": "G1", "type": "draw_polyline", "layer": "GEO",
+    "points": [[0, 0], [30, 0], [40, 10]], "bulges": [0, 0.41421356],
+}
+curve["operations"] = curve["operations"][:2]
+curve_primitive = expand_plan(DrawingPlan.model_validate(curve), {"cols": COLUMNS_DATA}).primitives[-1]
+check("connected paths preserve signed segment bulges through expansion",
+      curve_primitive.params["bulges"] == [0, 0.41421356])
+check("independent curve comparison rejects altered curvature",
+      bool(_compare_geometry("draw_polyline", curve_primitive.params,
+                             {**curve_primitive.params, "bulges": [0, -0.41421356]}, .001)))
+foundation_input = {
+    "units": "mm", "datum": "fixture origin", "source_revision": "fixture",
+    "approval_reference": "test parameters", "unresolved_conflicts": [],
+    "cap": {"corner": [0, 0], "size": [1000, 800]},
+    "column": {"corner": [400, 300], "size": [200, 200]},
+    "piles": [{"center": [250, 250], "diameter": 150}],
+    "cover": 40, "cap_layer": "CAP", "pile_layer": "PILES", "column_layer": "COLUMN",
+    "callout_layer": "LABELS", "callout_height": 25,
+    "groups": [{
+        "mark": "01", "diameter": 12, "path": [[100, 100], [900, 100]],
+        "step": [0, 150], "count": 3, "layer": "BARS", "callout": "01",
+        "callout_at": [900, 600],
+    }],
+}
+for count in (3, 4):
+    foundation_input["groups"][0]["count"] = count
+    approved = PileCapPlanInput.model_validate(foundation_input)
+    parts = compose_pile_cap_plan(approved)
+    bars = [op for op in parts if op.type == "draw_polyline"]
+    check(f"parameter fixture produces {count} paths and preserves the approved spacing",
+          len(bars) == count and bars[-1].points[0][:2] == [100, 100 + (count - 1) * 150])
+foundation_input["groups"][0]["step"] = [0, 500]
+try:
+    compose_pile_cap_plan(PileCapPlanInput.model_validate(foundation_input))
+    outside_cover = False
+except ValueError as exc:
+    outside_cover = "cover boundary" in str(exc)
+check("parameter workflow rejects repeated paths outside approved cover", outside_cover)
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pc2-job", type=Path, help="Also verify an exported PC2 job.")

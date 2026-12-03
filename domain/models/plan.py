@@ -19,6 +19,14 @@ from domain.models.operations import Operation
 from domain.models.requirements import Requirement
 
 
+class DraftingSkillVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    version: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class PlannerInfo(BaseModel):
     """Which AI produced the plan, and what it cost."""
 
@@ -33,6 +41,7 @@ class PlannerInfo(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     estimated_cost_usd: float = 0.0
+    drafting_skills: list[DraftingSkillVersion] = Field(default_factory=list)
 
 
 class PlanOutput(BaseModel):
@@ -76,6 +85,8 @@ class DrawingPlan(BaseModel):
     def canonical_json(self) -> str:
         """Stable serialisation used for hashing and for approval binding."""
         data = self.model_dump(mode="json", exclude={"created_at"})
+        if not data["planner"]["drafting_skills"]:
+            del data["planner"]["drafting_skills"]
         for requirement in data["requirements"]:
             if requirement["table"] is None:
                 del requirement["table"]
@@ -92,6 +103,8 @@ class DrawingPlan(BaseModel):
                 del operation["origin_anchor"]
             if operation["type"] == "draw_grid_from_data" and not operation["extension"]:
                 del operation["extension"]
+            if operation["type"] == "draw_polyline" and operation["bulges"] is None:
+                del operation["bulges"]
         return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
     def plan_hash(self) -> str:

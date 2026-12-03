@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from application.services.dataset_service import DatasetStore
+from application.services.drafting_skills import skill_context
 from application.services.execution_service import ExecutionService
 from application.services.plan_service import PlanService
 from config.settings import VERSIONS, Settings
@@ -429,6 +430,7 @@ class DrawingWorkflow:
                 prompt_tokens=int(stats.get("prompt_tokens", 0)),
                 completion_tokens=int(stats.get("completion_tokens", 0)),
                 estimated_cost_usd=float(stats.get("estimated_cost_usd", 0.0)),
+                drafting_skills=skill_context(prompt)[1],
             ),
             output=PlanOutput(dwg_name=f"{safe or 'drawing'}-{job_id}.dwg"),
         )
@@ -441,6 +443,7 @@ class DrawingWorkflow:
                     "input_files": [str(f) for f in input_files],
                     "requested_at": datetime.now(timezone.utc).isoformat(),
                     "versions": VERSIONS,
+                    "drafting_skills": skill_context(prompt)[1],
                 },
                 indent=2,
             ),

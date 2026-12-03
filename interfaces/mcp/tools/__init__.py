@@ -6,7 +6,7 @@ on this list can modify a drawing. Execution tools exist on the server for other
 MCP clients, but the planner is never shown them.
 """
 
-from interfaces.mcp.tools import drawing, geometry, inspection, planning
+from interfaces.mcp.tools import drawing, geometry, inspection, planning, reference
 
 PLANNING_SAFE_TOOLS: frozenset[str] = frozenset(
     {
@@ -29,6 +29,9 @@ PLANNING_SAFE_TOOLS: frozenset[str] = frozenset(
         "get_supported_operations",
         "get_drawing_standards",
         "validate_drawing_plan",
+        "find_drafting_skills",
+        "query_reference_region",
+        "check_pile_cap_parameters",
     }
 )
 
@@ -40,6 +43,7 @@ def register_all(mcp) -> None:
     inspection.register(mcp)
     geometry.register(mcp)
     planning.register(mcp)
+    reference.register(mcp)
     drawing.register(mcp)
 
 

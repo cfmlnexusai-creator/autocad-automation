@@ -22,10 +22,12 @@
                     (strcat "{\"start\":" (ai:jpt (cdr (assoc 10 ed)))
                             ",\"end\":" (ai:jpt (cdr (assoc 11 ed))) "}"))))))
 
-(defun ai:draw-polyline (pts lay closed / bad data e ed)
+(defun ai:draw-polyline (pts lay closed bulges / bad data e ed i p obj payload)
   (cond
     ((setq bad (ai:check-layer lay)) bad)
     ((< (length pts) 2) (ai:err "draw_polyline needs at least 2 points"))
+    ((and bulges (/= (length bulges) (- (length pts) (if closed 0 1))))
+     (ai:err "draw_polyline requires one bulge per segment"))
     (t
      (setq data (list (cons 0 "LWPOLYLINE")
                       (cons 100 "AcDbEntity")
@@ -33,23 +35,36 @@
                       (cons 100 "AcDbPolyline")
                       (cons 90 (length pts))
                       (cons 70 (if closed 1 0))))
+     (setq i 0)
      (foreach p pts
-       (setq data (append data (list (cons 10 (ai:p2 p))))))
+       (setq data (append data (list (cons 10 (ai:p2 p)))))
+       (if (nth i bulges)
+         (setq data (append data (list (cons 42 (float (nth i bulges)))))))
+       (setq i (1+ i)))
      (if (not (entmake data))
        (ai:err "entmake LWPOLYLINE failed")
        (progn
          (setq e (entlast) ed (entget e))
+         (setq payload "")
+         (if bulges
+           (progn
+             (setq obj (vlax-ename->vla-object e) i 0 payload ",\"bulges\":[")
+             (repeat (length bulges)
+               (setq payload (strcat payload (if (= i 0) "" ",")
+                                     (ai:num (vla-GetBulge obj i)))
+                     i (1+ i)))
+             (setq payload (strcat payload "]"))))
          (list (ai:echo (cdr (assoc 5 ed)) "LWPOLYLINE" (cdr (assoc 8 ed))
                         (strcat "{\"points\":" (ai:jpts (ai:all-10 ed))
                                 ",\"closed\":"
                                 (if (= 1 (logand 1 (cdr (assoc 70 ed)))) "true" "false")
-                                "}"))))))))
+                                payload "}"))))))))
 
 ;; A rectangle is a closed polyline; the caller supplies the four corners.
 (defun ai:draw-rectangle (pts lay)
   (if (/= (length pts) 4)
     (ai:err "draw_rectangle needs exactly 4 corners")
-    (ai:draw-polyline pts lay T)))
+    (ai:draw-polyline pts lay T nil)))
 
 (defun ai:draw-circle (center radius lay / bad e ed)
   (cond

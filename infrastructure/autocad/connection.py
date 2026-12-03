@@ -285,7 +285,9 @@ class AutoCadConnection:
     def read_only_document(self, path: Path):
         """Open a source drawing for inspection and close it without saving."""
         documents = self._retry(lambda: self.connect().Documents)
-        opened = self._retry(lambda: [Path(doc.FullName).resolve() for doc in documents])
+        count = self._retry(lambda: documents.Count)
+        opened = [Path(self._retry(lambda: documents.Item(index).FullName)).resolve()
+                  for index in range(count)]
         if path in opened:
             raise AutoCADConnectionError("Close this DWG in AutoCAD before inspecting it.")
         try:

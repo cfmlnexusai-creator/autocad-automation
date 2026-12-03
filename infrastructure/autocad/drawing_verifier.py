@@ -58,6 +58,13 @@ def _compare_geometry(
                     problems.append(f"vertex {index} {e} != {a}")
         if params.get("closed") and geometry.get("closed") is False:
             problems.append("polyline should be closed but is open")
+        if "bulges" in params:
+            actual_bulges = geometry.get("bulges") or []
+            if len(actual_bulges) != len(params["bulges"]) or any(
+                not _close(wanted, observed, 1e-7)
+                for wanted, observed in zip(params["bulges"], actual_bulges)
+            ):
+                problems.append("polyline segment bulges differ")
 
     elif kind == "draw_circle":
         if not _points_close(params["center"], geometry.get("center"), tolerance):
@@ -272,6 +279,7 @@ def compare_saved_model_space(program, execution, native, tolerance=TOLERANCE) -
                 geometry[name] = math.degrees(data[key])
         coordinates = data.get("Coordinates", [])
         geometry["points"] = [coordinates[i:i + 2] for i in range(0, len(coordinates), 2)]
+        geometry["bulges"] = data.get("Bulges")
         if native_type == "TEXT":
             alignment = data.get("Alignment", -1)
             geometry["horizontal_justification"] = alignment - 9

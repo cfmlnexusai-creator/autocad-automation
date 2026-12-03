@@ -435,6 +435,66 @@ def cmd_inspect_dwg(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_inspect_region(args: argparse.Namespace) -> int:
+    import json
+    from infrastructure.autocad.reference_drawing import inspect_region
+
+    output = Path(args.output)
+    if output.suffix.lower() != ".json" or output.exists():
+        print("Choose a new .json output path.")
+        return 2
+    report = inspect_region(Path(args.input), tuple(args.bounds), Settings.load())
+    with output.open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2)
+    print(f"  {len(report['inside'])} inside, {len(report['crossing'])} crossing. Evidence: {output}")
+    return 0
+
+
+def cmd_reproduce_reference(args: argparse.Namespace) -> int:
+    import json
+    from infrastructure.autocad.reference_drawing import reproduce_selection
+
+    with Path(args.selection).open(encoding="utf-8-sig") as stream:
+        selection = json.load(stream)
+    output = Path(args.output)
+    report_path = output.with_suffix(".verification.json")
+    if output.exists() or report_path.exists():
+        print("Choose a new output path.")
+        return 2
+    print(f"  Reproduce {len(selection['handles'])} reviewed model-space handles from "
+          f"{Path(args.input).name} into {output}")
+    if not args.yes and input("Approve reference reproduction? [y/N] ").strip().lower() != "y":
+        return 1
+    report = reproduce_selection(Path(args.input), output, selection["source_sha256"],
+                                 selection["handles"], Settings.load())
+    with report_path.open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2)
+    print(f"  Reference DWG: {output.resolve()}\n  Readback: {report_path.resolve()}")
+    return 0
+
+
+def cmd_check_pile_cap(args: argparse.Namespace) -> int:
+    import json
+    from pydantic import ValidationError
+    from domain.exceptions import DrawingValidationError
+    from domain.pile_cap import PileCapPlanInput, compose_pile_cap_plan
+
+    try:
+        source = PileCapPlanInput.model_validate_json(Path(args.input).read_bytes())
+        operations = compose_pile_cap_plan(source)
+    except (ValueError, OSError) as exc:
+        problems = ([f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
+                     for item in exc.errors(include_input=False)]
+                    if isinstance(exc, ValidationError) else [str(exc)])
+        raise DrawingValidationError(
+            "Approved pile-cap parameters are incomplete or inconsistent.",
+            details={"problems": problems[:12]},
+        ) from exc
+    print(json.dumps({"source_revision": source.source_revision, "units": source.units,
+                      "operations": [op.model_dump(mode="json") for op in operations]}, indent=2))
+    return 0
+
+
 def cmd_execute(args: argparse.Namespace) -> int:
     settings = Settings.load()
     c = container.build(settings)
@@ -608,6 +668,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument("--input", required=True)
     p_inspect.add_argument("--output", required=True)
     p_inspect.set_defaults(func=cmd_inspect_dwg)
+
+    p_region = sub.add_parser("inspect-region", help="index native entities near a WCS model-space region")
+    p_region.add_argument("--input", required=True)
+    p_region.add_argument("--bounds", type=float, nargs=4, required=True,
+                          metavar=("XMIN", "YMIN", "XMAX", "YMAX"))
+    p_region.add_argument("--output", required=True)
+    p_region.set_defaults(func=cmd_inspect_region)
+
+    p_reference = sub.add_parser("reproduce-reference", help="copy and verify an exact native handle selection")
+    p_reference.add_argument("--input", required=True)
+    p_reference.add_argument("--selection", required=True, help="Reviewed JSON with source_sha256 and handles")
+    p_reference.add_argument("--output", required=True)
+    p_reference.add_argument("--yes", action="store_true", help="Approve the selected native copy")
+    p_reference.set_defaults(func=cmd_reproduce_reference)
+
+    p_pile_cap = sub.add_parser("check-pile-cap", help="validate approved inputs and preview plan operations")
+    p_pile_cap.add_argument("--input", required=True)
+    p_pile_cap.set_defaults(func=cmd_check_pile_cap)
 
     p_execute = sub.add_parser("execute", help="replay a saved plan; no AI")
     p_execute.add_argument("--plan", required=True)

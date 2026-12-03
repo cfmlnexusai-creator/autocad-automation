@@ -60,6 +60,21 @@ class DrawPolyline(BaseOperation):
     layer: str
     points: list[Point] = Field(min_length=2)
     closed: bool = False
+    bulges: list[FiniteFloat] | None = Field(
+        default=None, description="One signed tan(sweep/4) per segment, including closure if closed.")
+
+    @model_validator(mode="after")
+    def check_bulges(self):
+        if self.bulges is None:
+            return self
+        count = len(self.points) if self.closed else len(self.points) - 1
+        if len(self.bulges) != count:
+            raise ValueError(f"Expected {count} bulge values")
+        pairs = zip(self.points, self.points[1:] + self.points[:1]) if self.closed else zip(
+            self.points, self.points[1:])
+        if any(start[:2] == end[:2] for start, end in pairs):
+            raise ValueError("A polyline with bulges requires distinct endpoints on each segment")
+        return self
 
 
 class DrawRectangle(BaseOperation):

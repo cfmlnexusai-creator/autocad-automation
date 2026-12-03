@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from domain.models.program import EXPECTED_ENTITY_TYPE
 
 from application.services.dataset_service import DatasetStore
+from application.services.drafting_skills import skill_context
 from config.settings import VERSIONS, Settings
 from domain.exceptions import AIPlanningError, DatasetError, PlanExpansionError
 from domain.models import (
@@ -48,6 +49,11 @@ from domain.validators.requirements import resolve_invariants
 from interfaces.mcp.tools import PLANNING_SAFE_TOOLS
 
 log = get_logger("ai.planner")
+
+
+def _system_prompt(prompt: str) -> str:
+    context, _ = skill_context(prompt)
+    return f"{SYSTEM_PROMPT}\n\n{context}" if context else SYSTEM_PROMPT
 
 SUBMIT_TOOL = "submit_drawing_plan"
 
@@ -176,7 +182,7 @@ class DrawingPlanner:
         started_at = _time.perf_counter()
         files_block = "\n".join(f"- {f}" for f in input_files) or "- (none provided)"
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": _system_prompt(prompt)},
             {
                 "role": "user",
                 "content": USER_TEMPLATE.format(
@@ -193,7 +199,7 @@ class DrawingPlanner:
         orchestrator = ToolOrchestrator(
             client=self.client,
             mcp=self.mcp,
-            allowed_tools=PLANNING_SAFE_TOOLS,
+            allowed_tools=self._planning_tools(job_id, prompt),
             max_tool_calls=self.settings.max_tool_calls,
         )
 
@@ -265,7 +271,7 @@ class DrawingPlanner:
             dataset = store.load(job_id, name)
             saved_datasets[name] = {"fields": fields, "records": len(dataset.records)}
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": _system_prompt(prompt)},
             {
                 "role": "user",
                 "content": USER_TEMPLATE.format(
@@ -287,7 +293,8 @@ class DrawingPlanner:
         orchestrator = ToolOrchestrator(
             client=self.client,
             mcp=self.mcp,
-            allowed_tools=PLANNING_SAFE_TOOLS - {"get_normalized_data", "transform_normalized_data"},
+            allowed_tools=self._planning_tools(job_id, prompt)
+            - {"get_normalized_data", "transform_normalized_data"},
             max_tool_calls=max(6, self.settings.max_tool_calls // 2),
         )
         accepted: PlanDraft | None = None
@@ -321,6 +328,17 @@ class DrawingPlanner:
             )
 
         return accepted, self.last_attempt_stats.copy()
+
+    def _planning_tools(self, job_id: str, prompt: str) -> frozenset[str]:
+        allowed = PLANNING_SAFE_TOOLS
+        skills = {row["id"] for row in skill_context(prompt)[1]}
+        if not skills:
+            allowed -= {"find_drafting_skills"}
+        if "pile-cap-detailing" not in skills:
+            allowed -= {"check_pile_cap_parameters"}
+        if not (self.settings.job_dir(job_id) / "reference_index.json").is_file():
+            allowed -= {"query_reference_region"}
+        return allowed
 
     def _dataset_fields(self, job_id: str) -> dict[str, list[str]]:
         """The fields each normalised dataset actually has, for this job."""

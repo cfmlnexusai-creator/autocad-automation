@@ -86,8 +86,11 @@ def expand_plan(
             points = [p[:2] for p in op.points]
             if op.closed and len(points) > 2 and points[0] == points[-1]:
                 points.pop()
+            params = {"points": points, "closed": op.closed}
+            if op.bulges is not None:
+                params["bulges"] = op.bulges
             emit(op.id, "draw_polyline", op.layer,
-                 {"points": points, "closed": op.closed})
+                 params)
 
         elif kind == "draw_rectangle":
             emit(op.id, "draw_rectangle", op.layer,

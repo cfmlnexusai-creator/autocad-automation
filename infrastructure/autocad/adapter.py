@@ -319,7 +319,10 @@ def _echo_geometry(kind: str, params: dict) -> dict:
     if kind == "draw_line":
         return {"start": params["start"][:2], "end": params["end"][:2]}
     if kind in ("draw_polyline", "draw_rectangle"):
-        return {"points": [p[:2] for p in params["points"]], "closed": bool(params.get("closed"))}
+        geometry = {"points": [p[:2] for p in params["points"]], "closed": bool(params.get("closed"))}
+        if "bulges" in params:
+            geometry["bulges"] = params["bulges"]
+        return geometry
     if kind == "draw_circle":
         return {"center": params["center"][:2], "radius": params["radius"]}
     if kind == "draw_arc":

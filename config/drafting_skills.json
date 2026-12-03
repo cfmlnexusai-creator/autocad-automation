@@ -1,0 +1,279 @@
+[
+  {
+    "id": "pile-cap-detailing",
+    "version": "1.0.0",
+    "triggers": [
+      "pile cap",
+      "pilecap"
+    ],
+    "workflow": [
+      "Distinguish native reference reproduction from input-driven drafting.",
+      "Map approved concrete outline, piles, column and reinforcement groups to each named view.",
+      "Ask for missing view assignments or unresolved shape authority before drafting reinforcement."
+    ],
+    "required_information": [
+      "approved structural geometry",
+      "cover and placement",
+      "view-specific bar assignments",
+      "resolved shape and bend details"
+    ],
+    "operations": [
+      "draw_polyline",
+      "draw_circle",
+      "add_dimension",
+      "draw_table_from_data"
+    ],
+    "tools": [
+      "check_pile_cap_parameters",
+      "query_reference_region"
+    ],
+    "checks": [
+      "Native outline and source coordinates",
+      "Reinforcement count, attribution and approved bends"
+    ],
+    "status": "input-gated"
+  },
+  {
+    "id": "foundation-detailing",
+    "version": "1.0.0",
+    "triggers": [
+      "foundation detailing",
+      "footing reinforcement",
+      "footing plan"
+    ],
+    "workflow": [
+      "Inspect approved outlines and setting-out coordinates.",
+      "Place supplied elements in their declared datum."
+    ],
+    "required_information": [
+      "approved details and datum"
+    ],
+    "operations": [
+      "draw_polyline",
+      "draw_rectangles_from_data",
+      "add_dimension"
+    ],
+    "tools": [],
+    "checks": [
+      "Bounds and source dimensions"
+    ],
+    "status": "input-gated"
+  },
+  {
+    "id": "reinforcement-shapes",
+    "version": "1.0.0",
+    "triggers": [
+      "rebar hooks",
+      "reinforcement bar shape",
+      "bent reinforcement",
+      "bar bending diagram"
+    ],
+    "workflow": [
+      "Read the governing shape definition and true bend geometry.",
+      "Use supplied paths and arcs. Flag ambiguous shape codes."
+    ],
+    "required_information": [
+      "authoritative schedule and bend geometry"
+    ],
+    "operations": [
+      "draw_polyline",
+      "draw_arc"
+    ],
+    "tools": [],
+    "checks": [
+      "Connected shape and source length"
+    ],
+    "status": "input-gated"
+  },
+  {
+    "id": "structural-sections",
+    "version": "1.0.0",
+    "triggers": [
+      "structural section",
+      "reinforcement section",
+      "section detailing"
+    ],
+    "workflow": [
+      "Use the approved cut plane and section-specific member and bar assignments.",
+      "Label the cut and verify against the approved section."
+    ],
+    "required_information": [
+      "approved cut plane and section details"
+    ],
+    "operations": [
+      "draw_polyline",
+      "draw_circle",
+      "add_dimension"
+    ],
+    "tools": [],
+    "checks": [
+      "Cut location and annotation"
+    ],
+    "status": "input-gated"
+  },
+  {
+    "id": "drawing-understanding",
+    "version": "1.0.0",
+    "triggers": [
+      "existing dwg",
+      "reference drawing",
+      "native drawing",
+      "inspect drawing"
+    ],
+    "workflow": [
+      "Inspect native evidence in the selected region.",
+      "Record coordinates, handles and layers separately from inferred engineering intent."
+    ],
+    "required_information": [
+      "source revision and region"
+    ],
+    "operations": [],
+    "tools": [
+      "query_reference_region"
+    ],
+    "checks": [
+      "Native object membership and readable properties"
+    ],
+    "status": "read-only"
+  },
+  {
+    "id": "drawing-cleanup",
+    "version": "1.0.0",
+    "triggers": [
+      "drawing cleanup",
+      "normalize layers"
+    ],
+    "workflow": [
+      "Inspect existing layer and object standards.",
+      "Report the changes needed and preserve the source drawing."
+    ],
+    "required_information": [
+      "approved property mapping"
+    ],
+    "operations": [],
+    "tools": [],
+    "checks": [
+      "Unrelated source entities preserved"
+    ],
+    "status": "inspection-only"
+  },
+  {
+    "id": "advanced-geometry",
+    "version": "1.0.0",
+    "triggers": [
+      "connected path",
+      "polyline bulges",
+      "curved profile"
+    ],
+    "workflow": [
+      "Use supplied vertices, curvature and closure.",
+      "Check path continuity and curve direction."
+    ],
+    "required_information": [
+      "source path geometry"
+    ],
+    "operations": [
+      "draw_polyline",
+      "draw_arc"
+    ],
+    "tools": [
+      "calculate_intersection",
+      "calculate_bounding_box"
+    ],
+    "checks": [
+      "Closure, vertices and sweep"
+    ],
+    "status": "partial"
+  },
+  {
+    "id": "drawing-annotation",
+    "version": "1.0.0",
+    "triggers": [
+      "drawing annotation",
+      "dimension chain",
+      "engineering callout"
+    ],
+    "workflow": [
+      "Bind labels and dimensions to approved source geometry.",
+      "Flag unavailable native annotation types."
+    ],
+    "required_information": [
+      "approved annotation conventions"
+    ],
+    "operations": [
+      "add_dimension",
+      "add_text"
+    ],
+    "tools": [],
+    "checks": [
+      "Text, measured geometry and placement"
+    ],
+    "status": "partial"
+  },
+  {
+    "id": "sheet-composition",
+    "version": "1.0.0",
+    "triggers": [
+      "sheet composition",
+      "paper space",
+      "title block"
+    ],
+    "workflow": [
+      "Identify the approved layout template and source view boundaries.",
+      "Report any unsupported layout or viewport creation needs."
+    ],
+    "required_information": [
+      "approved template, viewport and plot standards"
+    ],
+    "operations": [],
+    "tools": [],
+    "checks": [
+      "Sheet scale and native layout"
+    ],
+    "status": "inspection-only"
+  },
+  {
+    "id": "drawing-verification",
+    "version": "1.0.0",
+    "triggers": [
+      "verify saved drawing",
+      "drawing verification"
+    ],
+    "workflow": [
+      "Reopen the saved DWG and compare against approved inputs and required native properties."
+    ],
+    "required_information": [
+      "approved expected drawing properties"
+    ],
+    "operations": [],
+    "tools": [
+      "query_reference_region",
+      "validate_drawing_plan"
+    ],
+    "checks": [
+      "Source integrity and native results"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "skill-development",
+    "version": "1.0.0",
+    "triggers": [
+      "develop a drafting skill",
+      "skill development"
+    ],
+    "workflow": [
+      "Document the missing capability with confirmed examples and validation criteria.",
+      "Leave capability publication to developer review."
+    ],
+    "required_information": [
+      "approved input and reference fixture"
+    ],
+    "operations": [],
+    "tools": [],
+    "checks": [
+      "Acceptance fixture and versioned review"
+    ],
+    "status": "development-only"
+  }
+]
