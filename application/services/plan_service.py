@@ -56,13 +56,15 @@ class PlanService:
     # -- validation -------------------------------------------------------- #
 
     def validate(
-        self, plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None
+        self, plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None,
+        *, persist: bool = True,
     ) -> ValidationReport:
         if datasets is None:
             datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
         report = validate_plan(plan, datasets, self.settings.standards())
-        path = self.settings.job_dir(plan.job_id) / VALIDATION_FILENAME
-        path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        if persist:
+            path = self.settings.job_dir(plan.job_id) / VALIDATION_FILENAME
+            path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
         log.info(
             "validation %s: %d error(s), %d warning(s)",
             "passed" if report.passed else "FAILED",
@@ -93,7 +95,7 @@ class PlanService:
         program_hash = None
         try:
             if program is None:
-                program = expand_plan(plan, datasets)
+                program = expand_plan(plan, datasets, self.settings.standards())
             program_blob = json.dumps(
                 [p.model_dump(mode="json") for p in program.primitives],
                 sort_keys=True, separators=(",", ":"), default=str,

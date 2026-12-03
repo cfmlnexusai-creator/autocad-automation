@@ -80,6 +80,7 @@ class Settings:
     geometry_tolerance_mm: float = 0.001
     #: How long to wait for another process to release the AutoCAD lock.
     lock_timeout_s: float = 300.0
+    cad_lock_root: Path | None = None
     #: Remove the generated driver .lsp once a job finishes.
     cleanup_driver_files: bool = True
     #: An approval older than this must be renewed before it can authorise a job.
@@ -125,6 +126,8 @@ class Settings:
             return (pick(name) or default).strip().lower() in ("1", "true", "yes", "on")
 
         s = cls()
+        if job_root := os.environ.get("AUTOCAD_MCP_JOB_ROOT"):
+            s.outputs_dir = Path(job_root).resolve()
         # OPENAI is accepted as an alias so an existing .env need not be renamed.
         s.openai_api_key = pick("OPENAI_API_KEY", "OPENAI")
         s.openai_model = pick("OPENAI_MODEL") or s.openai_model
@@ -192,7 +195,7 @@ class Settings:
         One directory per installation, not per job: the lock protects a single
         AutoCAD instance against every process that might drive it.
         """
-        d = self.outputs_dir / "_locks"
+        d = (self.cad_lock_root or self.outputs_dir) / "_locks"
         d.mkdir(parents=True, exist_ok=True)
         return d
 

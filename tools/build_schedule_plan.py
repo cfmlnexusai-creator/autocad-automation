@@ -26,7 +26,6 @@ from application.services.plan_service import PlanService  # noqa: E402
 from application.workflows.drawing_workflow import new_job_id  # noqa: E402
 from config.settings import VERSIONS, Settings  # noqa: E402
 from domain.models import (  # noqa: E402
-    CoverageSpec,
     DrawingPlan,
     FieldMapping,
     PlannerInfo,
@@ -140,13 +139,6 @@ def main(argv: list[str] | None = None) -> int:
                        "row_height": args.row_height, "text_height": args.text_height,
                        "full_grid": True},
             ),
-            Requirement(
-                id="R2",
-                text="The table is ruled with borders and separators",
-                kind="geometry",
-                coverage=CoverageSpec(dataset="bars", mode="at_least_one",
-                                      entity_kinds=["draw_line"]),
-            ),
         ],
         operations=[
             {"id": "L1", "type": "create_layer", "name": "S-TABLE", "color": 7,
@@ -171,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
                 "title": title,
                 "subtitle": subtitle,
                 "title_height": args.text_height,
-                "satisfies": ["R1", "R2"],
+                "satisfies": ["R1"],
                 "source": {
                     "kind": "input_file",
                     "file": str(source),

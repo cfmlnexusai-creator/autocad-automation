@@ -6,8 +6,12 @@ actually produce once expanded, and compares it against the requirement's
 coverage rule.
 
 A requirement with a coverage rule gets an arithmetic verdict. A requirement
-without one is reported ``unverifiable`` here and left for the AI-assisted
-semantic pass -- it is never quietly counted as satisfied.
+asserting a property of the drawing process rather than countable content --
+"preserve all source values exactly" -- is settled by ``invariants``, which
+proves it against the source file directly and does not consult ``satisfies``
+at all. A requirement that fits none of these is reported ``unverifiable`` here
+and left for the AI-assisted semantic pass -- it is never quietly counted as
+satisfied.
 
 Nothing in this module knows what a column, a hole or a grid line is.
 """
@@ -17,6 +21,16 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from domain.geometry import cluster_values
+from domain.tables import resolved_column_widths, resolved_row_height
+from domain.validators.invariants import (
+    INVARIANTS,
+    classify_invariants,
+    drawn_order,
+    order_is_visible,
+    verify_invariant,
+)
+from domain.models.operations import PRIMITIVE_KINDS_BY_OPERATION
+from domain.models.program import ENTITIES_PER_PRIMITIVE
 from domain.models import (
     DrawingPlan,
     ExecutionProgram,
@@ -57,9 +71,32 @@ def _expected_count(
     return None, f"unknown coverage mode {spec.mode!r}"
 
 
-def verify_table_integrity(plan, program, datasets: dict) -> list[dict]:
+def resolve_invariants(requirement: Requirement) -> list[str]:
+    """Every capability invariant a requirement asserts.
+
+    A typed rule always wins: a requirement that states table content or a
+    countable rule is checked by that rule, not by an invariant. Otherwise the
+    planner's own declaration is taken together with whatever the text itself
+    asserts -- so a requirement the planner forgot to wire up, or wired up only
+    partly, is still verified in full rather than reported unsatisfiable.
+    """
+    if requirement.table is not None or requirement.coverage is not None:
+        return []
+    found = classify_invariants(requirement.text)
+    if requirement.invariant and requirement.invariant not in found:
+        found.insert(0, requirement.invariant)
+    return found
+
+
+def resolve_invariant(requirement: Requirement) -> str | None:
+    """The first invariant a requirement asserts, or None."""
+    found = resolve_invariants(requirement)
+    return found[0] if found else None
+
+
+def verify_table_integrity(plan, program, datasets: dict, standards: dict | None = None) -> list[dict]:
     """Compare source-derived placements and rules against expanded primitives."""
-    from domain.tables import build_table_layout
+    from domain.tables import layout_for_table
 
     by_operation = defaultdict(list)
     for primitive in program.primitives:
@@ -76,23 +113,25 @@ def verify_table_integrity(plan, program, datasets: dict) -> list[dict]:
             continue
 
         records = dataset.records[:op.max_rows]
-        layout = build_table_layout(
-            origin=op.origin, columns=[column.model_dump() for column in op.columns],
-            records=records, row_height=op.row_height,
-            header_height=op.header_height or op.row_height, text_height=op.text_height,
-            cell_padding=op.cell_padding, show_row_separators=op.show_row_separators,
-            show_column_separators=op.show_column_separators,
-            show_outer_border=op.show_outer_border, title=op.title,
-            subtitle=op.subtitle, title_height=op.title_height,
-        )
+        layout = layout_for_table(op, records, standards)
         problems = []
         mismatches = []
         if len(records) != len(dataset.records):
             problems.append(f"{len(dataset.records) - len(records)} source records omitted")
         if layout.overflows:
-            problems.append(f"{len(layout.overflows)} text placement(s) exceed their column width")
+            for item in layout.overflows[:12]:
+                row = (f"source row {item['source_row']}" if item["part"] == "cell" else "header")
+                problems.append(
+                    f"{row}, column {item['column_index'] + 1} {item['column']!r} "
+                    f"(field {item['field']!r}), text {item['text']!r}: estimated "
+                    f"{item['required_width']:.2f} width at minimum scale "
+                    f"{item['minimum_width_factor']:.2f}, available {item['available_width']:.2f}; "
+                    f"text height {item['text_height']:g}, available {item['available_height']:g}. "
+                    "Ask which presentation constraint may change."
+                )
 
         drawn = {}
+        invalid_rows = set()
         rules = Counter()
         for primitive in by_operation[op.id]:
             d = primitive.derivation or {}
@@ -106,6 +145,8 @@ def verify_table_integrity(plan, program, datasets: dict) -> list[dict]:
             key = (part, d.get("row_index"), d.get("column_index"))
             if key in drawn:
                 problems.append(f"duplicate text placement {key}")
+                if part == "cell":
+                    invalid_rows.add(d.get("row_index"))
             drawn[key] = primitive
 
         expected_rules = Counter(
@@ -130,6 +171,8 @@ def verify_table_integrity(plan, program, datasets: dict) -> list[dict]:
             if (actual is None or actual.params != expected
                     or actual.source_row != placement.source_row
                     or (actual.derivation or {}).get("field") != placement.field):
+                if placement.kind == "cell":
+                    invalid_rows.add(placement.row_index)
                 mismatches.append({
                     "part": placement.kind, "row_index": placement.row_index,
                     "source_row": placement.source_row, "field": placement.field,
@@ -145,13 +188,15 @@ def verify_table_integrity(plan, program, datasets: dict) -> list[dict]:
         fields = [column.field for column in op.columns]
         findings.append({
             "operation_id": op.id, "dataset": op.dataset, "passed": not problems,
-            "source_records": len(dataset.records), "records_drawn": len(records),
+            "source_records": len(dataset.records),
+            "records_drawn": sum(index not in invalid_rows for index in range(len(records))),
             "fields_not_displayed": [name for name in dataset.field_names
                                      if name not in fields and name != "source_row"],
             "columns": len(fields), "cells_expected": len(dataset.records) * len(fields),
             "cells_drawn": cells_drawn, "headings_drawn": headings_drawn,
             "empty_cells": sum(p.kind == "cell" and not p.text for p in layout.texts),
             "problems": problems, "mismatches": mismatches[:20],
+            "overflow": layout.overflows[:20],
         })
     return findings
 
@@ -160,6 +205,7 @@ def verify_requirements(
     plan: DrawingPlan,
     program: ExecutionProgram,
     datasets: dict[str, NormalizedDataset] | None = None,
+    standards: dict | None = None,
 ) -> RequirementReport:
     datasets = datasets or {}
 
@@ -200,42 +246,156 @@ def verify_requirements(
                 f"operations {operation_ids} claim unknown requirement {requirement_id!r}"
             )
 
-    tables = verify_table_integrity(plan, program, datasets)
+    tables = verify_table_integrity(plan, program, datasets, standards)
     checked_tables = {finding["operation_id"]: finding for finding in tables}
+
+    def records_for(op):
+        dataset = datasets.get(op.dataset)
+        return dataset.records[:op.max_rows] if dataset else []
+
+    # Invariants are verified once per kind and shared by every requirement
+    # that asserts them: the evidence is a property of the plan, not of which
+    # requirement happens to mention it.
+    invariant_verdicts: dict[str, dict] = {}
+
+    def invariant_verdict(kind: str) -> dict:
+        if kind not in invariant_verdicts:
+            invariant_verdicts[kind] = verify_invariant(
+                kind, plan, program, datasets, tables
+            )
+        return invariant_verdicts[kind]
+
     for requirement in plan.requirements:
         operation_ids = claims.get(requirement.id, [])
-        if requirement.table:
-            spec = requirement.table
-            matched = []
-            for op_id in operation_ids:
-                op = operations_by_id[op_id]
-                if (op.type == "draw_table_from_data" and op.dataset == spec.dataset
-                        and checked_tables[op_id]["passed"]
-                        and (spec.allow_subset or not datasets[op.dataset].excluded_source_rows)
-                        and [column.field for column in op.columns] == spec.fields
-                        and (spec.headings is None
-                             or [column.heading for column in op.columns] == spec.headings)
-                        and (spec.title is None or op.title == spec.title)
-                        and (spec.origin is None or tuple(op.origin[:2]) == spec.origin)
-                        and (spec.column_widths is None
-                             or [column.width for column in op.columns] == spec.column_widths)
-                        and (spec.row_height is None or op.row_height == spec.row_height)
-                        and (spec.text_height is None or op.text_height == spec.text_height)
-                        and (not spec.full_grid or (op.show_outer_border
-                             and op.show_row_separators and op.show_column_separators))
-                        and (spec.subtitle is None or op.subtitle == spec.subtitle)):
-                    matched.append(op_id)
+        kinds = resolve_invariants(requirement)
+        if kinds:
+            verdicts = [invariant_verdict(kind) for kind in kinds]
+            statuses = {verdict["status"] for verdict in verdicts}
+            # Every asserted invariant has to hold. A failure anywhere fails the
+            # requirement; anything the engine cannot settle leaves it open.
+            if "missing" in statuses:
+                status = "missing"
+            elif "unverifiable" in statuses:
+                status = "unverifiable"
+            else:
+                status = "satisfied"
+            evidence = [
+                f"[{verdict['invariant']}] {line}"
+                for verdict in verdicts for line in verdict["evidence"]
+            ]
+            note = (
+                "; ".join(INVARIANTS[kind]["description"] for kind in kinds)
+                if status == "satisfied"
+                else "; ".join(
+                    line for verdict in verdicts if verdict["status"] != "satisfied"
+                    for line in verdict["evidence"]
+                )
+            )
             coverage.append(RequirementCoverage(
                 requirement_id=requirement.id, text=requirement.text,
                 kind=requirement.kind, mandatory=requirement.mandatory,
-                status="satisfied" if len(matched) == len(operation_ids) == 1 else "missing",
+                status=status, method="capability_invariant",
+                operation_ids=sorted(
+                    {op_id for verdict in verdicts for op_id in verdict["operation_ids"]}
+                ) or operation_ids,
+                actual=sum(int(verdict.get("checked") or 0) for verdict in verdicts),
+                evidence=evidence[:12],
+                invariant=", ".join(kinds),
+                note=note[:300],
+            ))
+            continue
+        if requirement.table:
+            spec = requirement.table
+            drawing_ids = [
+                op_id for op_id in operation_ids if operations_by_id[op_id].type not in _NON_DRAWING
+            ]
+            table_ids = [op_id for op_id in drawing_ids if op_id in checked_tables]
+            evidence = []
+            if len(table_ids) != 1 or len(drawing_ids) != 1:
+                types = sorted({operations_by_id[op_id].type for op_id in drawing_ids})
+                hint = ""
+                if drawing_ids and not table_ids:
+                    hint = (
+                        f" {requirement.id} carries a table rule but is served by "
+                        f"{types}, which draw no table. A table rule describes a "
+                        "draw_table_from_data operation only: for other geometry use a "
+                        "coverage rule, or state the requirement so Python can verify it "
+                        "as a capability invariant."
+                    )
+                evidence.append(
+                    f"Expected one claiming drawing operation of type draw_table_from_data, "
+                    f"found {drawing_ids!r} after excluding setup operations.{hint}"
+                )
+            for op_id in table_ids:
+                op = operations_by_id[op_id]
+                finding = checked_tables[op_id]
+                checks = {
+                    "dataset": (spec.dataset, op.dataset),
+                    "fields": (spec.fields, [column.field for column in op.columns]),
+                    "headings": (spec.headings, [column.heading for column in op.columns]),
+                    "title": (spec.title, op.title),
+                    "subtitle": (spec.subtitle, op.subtitle),
+                    "origin": (spec.origin, tuple(op.origin[:2])),
+                    # Resolved widths, because a width Python computed to fit
+                    # the content is still the width the drawing has.
+                    "column_widths": (spec.column_widths,
+                                      resolved_column_widths(op, records_for(op))),
+                    "row_height": (spec.row_height, resolved_row_height(op, standards)),
+                    "text_height": (spec.text_height, op.text_height),
+                    "source_records": (spec.source_record_count, finding.get("source_records")),
+                    "full_grid": (True if spec.full_grid else None, op.show_outer_border
+                                  and op.show_row_separators and op.show_column_separators),
+                }
+                evidence.extend(
+                    f"{op_id} (draw_table_from_data), dataset {op.dataset!r}, {rule}: "
+                    f"expected {want!r}, found {actual!r}"
+                    for rule, (want, actual) in checks.items()
+                    if want is not None and want != actual
+                )
+                if not spec.allow_subset and op.dataset in datasets:
+                    excluded = datasets[op.dataset].excluded_source_rows
+                    if excluded:
+                        evidence.append(f"{op_id}: dataset {op.dataset!r} excluded source rows {excluded[:10]}")
+                evidence.extend(f"{op_id}: {problem}" for problem in finding["problems"])
+            coverage.append(RequirementCoverage(
+                requirement_id=requirement.id, text=requirement.text,
+                kind=requirement.kind, mandatory=requirement.mandatory,
+                status="missing" if evidence else "satisfied",
                 method="deterministic", operation_ids=operation_ids,
-                expected=1, actual=len(matched),
-                note="One claiming table must match the requested content and layout.",
+                evidence=evidence, note="; ".join(evidence) if evidence else None,
+            ))
+            continue
+        if any(op_id in checked_tables for op_id in operation_ids):
+            coverage.append(RequirementCoverage(
+                requirement_id=requirement.id, text=requirement.text, kind=requirement.kind,
+                mandatory=requirement.mandatory, status="missing", method="deterministic",
+                operation_ids=operation_ids,
+                note="Table operations require a typed table rule; primitive counts cannot verify a table.",
             ))
             continue
         kinds = requirement.coverage.entity_kinds if requirement.coverage else None
+        invalid_kinds = sorted(set(kinds or ()) - ENTITIES_PER_PRIMITIVE.keys())
         actual = count_for(operation_ids, kinds)
+        if invalid_kinds:
+            contradictions.append(
+                f"{requirement.id}: coverage.entity_kinds contains unsupported primitive kinds "
+                f"{invalid_kinds}. Use the expanded primitive kinds "
+                f"{sorted(ENTITIES_PER_PRIMITIVE)}, or a table rule for table operations."
+            )
+        if kinds and operation_ids:
+            producible = {
+                kind
+                for op_id in operation_ids if op_id in operations_by_id
+                for kind in PRIMITIVE_KINDS_BY_OPERATION.get(
+                    operations_by_id[op_id].type, ())
+            }
+            if producible and not (set(kinds) & producible):
+                contradictions.append(
+                    f"{requirement.id}: coverage.entity_kinds {sorted(set(kinds))} names no "
+                    f"primitive produced by its claiming operations "
+                    f"{operation_ids}, which produce {sorted(producible)}. The count is "
+                    "zero because of the filter, not because the geometry is missing."
+                )
         expected, problem = _expected_count(requirement, datasets)
         evidence = [
             f"{op_id} ({operations_by_id[op_id].type}) -> {entities_by_operation.get(op_id, 0)} entities"
@@ -312,6 +472,46 @@ def verify_requirements(
             )
         )
 
+    # A reordered schedule is a different document. The planner may sort when
+    # the request asks for it, but an unasked-for sort silently rewrites the
+    # client's data, so it has to be stated rather than slipped in.
+    wording = " ".join(
+        [plan.user_prompt or ""]
+        + [requirement.text for requirement in plan.requirements]
+        + [str(assumption) for assumption in plan.assumptions]
+    ).lower()
+    reordering_requested = any(
+        word in wording for word in
+        ("sort", "order", "ascending", "descending", "group", "alphabetic", "sequence")
+    )
+    primitives_by_operation: dict[str, list] = defaultdict(list)
+    for primitive in program.primitives:
+        primitives_by_operation[primitive.plan_operation_id].append(primitive)
+    for op in plan.operations:
+        dataset = datasets.get(getattr(op, "dataset", None))
+        if dataset is None or not order_is_visible(op, dataset):
+            continue
+        drawn = drawn_order([
+            p for p in primitives_by_operation.get(op.id, [])
+            if (p.derivation or {}).get("dataset") == dataset.name
+        ])
+        if not drawn:
+            continue
+        # Ascending source_row is the order the file lists the records in. The
+        # dataset's own order cannot be the reference: a transformation may
+        # already have rewritten it.
+        expected = sorted(drawn)
+        if drawn != expected and not reordering_requested:
+            contradictions.append(
+                f"{op.id} draws dataset {dataset.name!r} in the order {drawn[:8]} but the "
+                f"source file lists those records as {expected[:8]}. Nothing in the request "
+                f"asks for a different order"
+                + (f"; the dataset was built with transformations "
+                   f"{[t.get('type') for t in dataset.transformations]}"
+                   if dataset.transformations else "")
+                + ". Draw the records in source order, or state the ordering the user asked for."
+            )
+
     # Source-data coverage: a skipped row is data the user supplied and did not get.
     for name in plan.datasets:
         dataset = datasets.get(name)
@@ -346,6 +546,7 @@ def verify_requirements(
         unmapped_operations=unmapped,
         contradictions=contradictions,
         table_integrity=tables,
+        invariants=list(invariant_verdicts.values()),
     )
 
 

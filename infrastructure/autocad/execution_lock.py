@@ -26,18 +26,34 @@ from infrastructure.logging.setup import get_logger
 
 log = get_logger("autocad.lock")
 
-#: A lock whose owning process is gone and which is older than this is stale.
+#: Maximum age of an unreadable lock before it may be recovered.
 STALE_AFTER_S = 1800.0
 
 
 def _process_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":
+        from ctypes import WinDLL, get_last_error, wintypes
+
+        kernel = WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        process = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE only
+        if not process:
+            return get_last_error() != 87  # ERROR_INVALID_PARAMETER, unknown PID
+        try:
+            return kernel.WaitForSingleObject(process, 0) != 0  # WAIT_OBJECT_0, exited
+        finally:
+            kernel.CloseHandle(process)
     try:
         os.kill(pid, 0)
-    except OSError:
+    except ProcessLookupError:
         return False
-    except Exception:
+    except OSError:
         return True
     return True
 
@@ -76,14 +92,11 @@ class ExecutionLock:
         except OSError:
             return True
 
-        if not _process_alive(pid):
-            log.warning("clearing lock held by dead process %s", pid)
-            self.path.unlink(missing_ok=True)
-            return True
-        if age > STALE_AFTER_S:
-            log.warning("clearing lock older than %.0fs (pid %s)", STALE_AFTER_S, pid)
-            self.path.unlink(missing_ok=True)
-            return True
+        if (pid > 0 and not _process_alive(pid)) or (pid == 0 and age > STALE_AFTER_S):
+            log.warning("clearing stale lock (pid %s)", pid)
+            if self._owner() == owner:
+                self.path.unlink(missing_ok=True)
+                return True
         return False
 
     def acquire(self) -> None:

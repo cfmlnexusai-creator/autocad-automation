@@ -79,6 +79,13 @@ class DrawingPlan(BaseModel):
         for requirement in data["requirements"]:
             if requirement["table"] is None:
                 del requirement["table"]
+            elif requirement["table"]["source_record_count"] is None:
+                del requirement["table"]["source_record_count"]
+        for operation in data["operations"]:
+            if operation["type"] == "draw_lines_from_data":
+                for axis in ("x1", "y1", "x2", "y2"):
+                    if operation[axis] is None:
+                        del operation[axis]
         return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
     def plan_hash(self) -> str:
@@ -105,12 +112,44 @@ class PlanDraft(BaseModel):
     requires_clarification: bool = False
     clarification_questions: list[str] = Field(default_factory=list)
 
+    @classmethod
+    def from_tool_arguments(cls, arguments: dict) -> "PlanDraft":
+        """Validate a plan exactly as the submit tool does.
 
-#: Who may authorise a drawing. There is deliberately no "api" source: a caller
-#: cannot authorise its own request, and neither can the AI planner -- it has no
-#: access to any tool that writes an approval record.
-ApprovalSource = Literal["cli_interactive", "cli_flag", "replay_confirmed"]
+        Strict function calling requires every property to be present, so the
+        model sends ``null`` for options it is not using. Those nulls have to be
+        dropped before validation or Pydantic rejects ``depends_on: null`` and
+        ``linetype: null`` -- and when only the submit tool did this, the
+        planner's own ``validate_drawing_plan`` self-check rejected payloads
+        that submission would have accepted, costing a round trip each time it
+        tried to check its work.
+        """
+        schema = cls.model_json_schema()
+        definitions = schema.get("$defs", {})
 
+        def unwrap(value, node):
+            if "$ref" in node:
+                node = definitions[node["$ref"].rsplit("/", 1)[-1]]
+            variants = node.get("oneOf") or node.get("anyOf")
+            if variants and isinstance(value, dict):
+                objects = [definitions[v["$ref"].rsplit("/", 1)[-1]]
+                           for v in variants if "$ref" in v]
+                if len(objects) == 1:
+                    return unwrap(value, objects[0])
+                for obj in objects:
+                    if obj.get("properties", {}).get("type", {}).get("const") == value.get("type"):
+                        return unwrap(value, obj)
+            if isinstance(value, dict) and "properties" in node:
+                properties = node["properties"]
+                required = node.get("required", [])
+                return {key: unwrap(item, properties.get(key, {}))
+                        for key, item in value.items()
+                        if item is not None or key in required or key not in properties}
+            if isinstance(value, list) and "items" in node:
+                return [unwrap(item, node["items"]) for item in value]
+            return value
+
+        return cls.model_validate(unwrap(arguments, schema))
 
 class Approval(BaseModel):
     """A trusted, application-written authorisation for one exact plan.
@@ -142,3 +181,9 @@ class Approval(BaseModel):
     source: ApprovalSource = "cli_interactive"
     approved_by: str | None = None
     note: str | None = None
+
+
+#: Who may authorise a drawing. There is deliberately no "api" source: a caller
+#: cannot authorise its own request, and neither can the AI planner -- it has no
+#: access to any tool that writes an approval record.
+ApprovalSource = Literal["cli_interactive", "cli_flag", "replay_confirmed"]

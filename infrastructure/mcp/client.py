@@ -43,12 +43,14 @@ class McpStdioClient:
         args: list[str] | None = None,
         cwd: str | Path | None = None,
         startup_timeout_s: float = 60.0,
+        env: dict[str, str] | None = None,
     ) -> None:
         root = Path(cwd) if cwd else Path(__file__).resolve().parents[2]
         self.command = command or sys.executable
         self.args = args if args is not None else [str(root / "main.py"), "mcp"]
         self.cwd = str(root)
         self.startup_timeout_s = startup_timeout_s
+        self.env = env
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -127,7 +129,7 @@ class McpStdioClient:
         from mcp.client.stdio import stdio_client
 
         self._stop_event = asyncio.Event()
-        params = StdioServerParameters(command=self.command, args=self.args, cwd=self.cwd)
+        params = StdioServerParameters(command=self.command, args=self.args, cwd=self.cwd, env=self.env)
         try:
             async with stdio_client(params) as (read, write):
                 async with ClientSession(read, write) as session:

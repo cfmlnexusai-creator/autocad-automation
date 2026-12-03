@@ -32,6 +32,7 @@ goto done
 goto done
 
 :done
+set "RUN_STATUS=%ERRORLEVEL%"
 echo.
 pause
-endlocal
+endlocal & exit /b %RUN_STATUS%

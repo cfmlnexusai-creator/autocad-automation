@@ -30,6 +30,41 @@ MAX_RESULT_CHARS = 30_000
 #: a rejected argument, and blocking that just breaks the job.
 REPEAT_LIMIT = 4
 RATE_LIMITED_PREFIXES = ("calculate_",)
+#: Retrying a data tool with *different* arguments is how a rejected mapping
+#: gets fixed, so that is never blocked. Re-sending byte-identical arguments
+#: that already failed cannot produce a different answer: one plate-dimension
+#: job spent its whole request budget resending the same rejected transform.
+#: Failures that say nothing about the arguments: the server was unreachable,
+#: AutoCAD was mid-command, something timed out. Repeating one of these is a
+#: legitimate retry and must never be refused, or a transient hiccup becomes a
+#: permanent dead end.
+TRANSIENT_ERROR_CODES = frozenset({
+    "MCP_CLIENT_ERROR",
+    "AI_UNAVAILABLE",
+    "AUTOCAD_CONNECTION_ERROR",
+    "AUTOCAD_BUSY_ERROR",
+    "EXECUTION_TIMEOUT_ERROR",
+    "TOOL_ORCHESTRATION_ERROR",
+    "CAD_AUTOMATION_ERROR",
+})
+
+#: How many times the very same call may be made before the loop is stopped.
+#: One repeat is a plausible mistake; three is a model going in circles. A
+#: column-layout job spent eight consecutive requests re-creating one dataset
+#: it had already built, each call succeeding and changing nothing.
+IDENTICAL_CALL_LIMIT = 3
+
+REPEATED_FAILURE_HINT = (
+    "This call is identical to one that already failed with the error above. "
+    "Repeating it cannot change the result. Either change the arguments to "
+    "address that error, or take a different approach."
+)
+REPEATED_SUCCESS_HINT = (
+    "This call is identical to one already made; the result below is the one it "
+    "returned and nothing has changed. The work it does is already done. Move on "
+    "and submit the plan, or call submit_drawing_plan with "
+    "requires_clarification=true if something was never specified."
+)
 
 
 @dataclass
@@ -44,7 +79,7 @@ class ToolTrace:
                 "sequence": len(self.entries) + 1,
                 "tool": name,
                 "arguments": arguments,
-                "result_preview": _preview(result),
+                "result_preview": (result if name in {"submit_drawing_plan"} else _preview(result)),
                 "result_truncated": truncated,
                 "duration_ms": ms,
             }
@@ -147,6 +182,57 @@ class ToolOrchestrator:
         return sum(1 for entry in self.trace.entries if entry["tool"] == name)
 
     @staticmethod
+    def signature_of(name: str, arguments: dict) -> str:
+        return f"{name}:" + json.dumps(arguments, sort_keys=True, default=str)
+
+    @staticmethod
+    def _is_deterministic_failure(result: Any) -> bool:
+        """A failure the same arguments will reproduce.
+
+        A transport or availability failure says nothing about the arguments,
+        so repeating it is a legitimate retry -- otherwise one unreachable MCP
+        call would end the job.
+        """
+        if not isinstance(result, dict) or result.get("ok") is not False:
+            return False
+        error = result.get("error")
+        code = error.get("code") if isinstance(error, dict) else None
+        return code not in TRANSIENT_ERROR_CODES
+
+    @staticmethod
+    def _is_transient_failure(result: Any) -> bool:
+        if not isinstance(result, dict) or result.get("ok") is not False:
+            return False
+        error = result.get("error")
+        return isinstance(error, dict) and error.get("code") in TRANSIENT_ERROR_CODES
+
+    def _already_failed(self, name: str, arguments: dict) -> bool:
+        """Has this exact call already been made and failed deterministically?"""
+        signature = self.signature_of(name, arguments)
+        for entry in self.trace.entries:
+            if self.signature_of(entry["tool"], entry["arguments"]) != signature:
+                continue
+            if self._is_deterministic_failure(entry["result_preview"]):
+                return True
+        return False
+
+    def _already_failed(self, name: str, arguments: dict) -> bool:
+        """Has this exact call already been made and failed deterministically?"""
+        signature = self.signature_of(name, arguments)
+        for entry in self.trace.entries:
+            if self.signature_of(entry["tool"], entry["arguments"]) != signature:
+                continue
+            if self._is_deterministic_failure(entry["result_preview"]):
+                return True
+        return False
+
+    def _identical_calls(self, name: str, arguments: dict) -> int:
+        """How many times this exact call has already been made."""
+        signature = self.signature_of(name, arguments)
+        return sum(1 for entry in self.trace.entries
+                   if self.signature_of(entry["tool"], entry["arguments"]) == signature)
+
+    @staticmethod
     def _rate_limited(name: str) -> bool:
         return name.startswith(RATE_LIMITED_PREFIXES)
 
@@ -155,6 +241,7 @@ class ToolOrchestrator:
         messages: list[dict[str, Any]],
         terminal_tools: dict[str, Callable[[dict], tuple[bool, Any]]],
         extra_tool_defs: list[dict[str, Any]] | None = None,
+        initial_tools: frozenset[str] | None = None,
     ) -> tuple[str, Any, list[dict[str, Any]]]:
         """Drive the conversation.
 
@@ -171,11 +258,23 @@ class ToolOrchestrator:
         tool_defs = mcp_tools_to_openai(self.mcp.tools, self.allowed)
         tool_defs += extra_tool_defs or []
         known = {d["function"]["name"] for d in tool_defs}
+        submission_tools = [
+            definition for definition in tool_defs
+            if definition["function"]["name"] in terminal_tools
+        ]
         calls_made = 0
         rejected_submissions: set[str] = set()
+        cached_calls: dict[str, Any] = {}
+        dataset_writers = {"get_normalized_data", "transform_normalized_data"}
 
         while calls_made < self.max_tool_calls:
-            turn = self.client.chat(messages, tools=tool_defs)
+            available_tools = tool_defs
+            if calls_made == 0 and initial_tools:
+                available_tools = [tool for tool in tool_defs if tool["function"]["name"] in initial_tools]
+            elif calls_made and self.max_tool_calls - calls_made <= 3 and submission_tools:
+                # Keep enough turns to submit and act on pre-check feedback.
+                available_tools = submission_tools
+            turn = self.client.chat(messages, tools=available_tools, tool_choice="required")
             messages.append(turn.message)
 
             if not turn.tool_calls:
@@ -195,7 +294,7 @@ class ToolOrchestrator:
                     if name in terminal_tools:
                         finished, payload = terminal_tools[name](arguments)
                         ms = int((time.perf_counter() - started) * 1000)
-                        self.trace.record(name, arguments, payload if finished else payload, ms, False)
+                        self.trace.record(name, arguments, {"accepted": True} if finished else payload, ms, False)
                         if finished:
                             return ("submitted", payload, messages)
                         signature = json.dumps(payload, sort_keys=True, default=str)
@@ -251,8 +350,58 @@ class ToolOrchestrator:
                             },
                         }
                         log.warning("blocked repeated call to %s", name)
+                    elif self._identical_calls(name, arguments) >= IDENTICAL_CALL_LIMIT:
+                        # Going in circles. Stop rather than let the budget drain
+                        # on a call whose result cannot change.
+                        raise ToolOrchestrationError(
+                            f"The planner called {name} with identical arguments "
+                            f"{self._identical_calls(name, arguments)} times without "
+                            "making progress, and never submitted a plan.",
+                            details={
+                                "tool": name,
+                                "arguments": arguments,
+                                "hint": (
+                                    "The result was the same every time. This usually "
+                                    "means the plan itself is the missing step, or that "
+                                    "something was never specified and the job needs a "
+                                    "clarification instead."
+                                ),
+                            },
+                        )
+                    elif self._is_deterministic_failure(
+                        cached_calls.get(self.signature_of(name, arguments))
+                    ):
+                        result = {
+                            "ok": False,
+                            "error": {"code": "TOOL_CALL_REPEATED_VERBATIM",
+                                      "message": REPEATED_FAILURE_HINT},
+                        }
+                        log.warning("refused a verbatim repeat of a failed %s call", name)
                     else:
-                        result = self.mcp.call(name, arguments)
+                        # An identical call cannot produce a different answer for
+                        # any of these tools: inspection is read-only, and
+                        # re-deriving a dataset from the same arguments rebuilds
+                        # exactly what is already stored. Serve it from the cache
+                        # and say so, so the turn is not spent pretending to work.
+                        key = self.signature_of(name, arguments)
+                        if key in cached_calls:
+                            cached = cached_calls[key]
+                            result = cached
+                            if isinstance(cached, dict):
+                                result = {**cached, "repeated_call": REPEATED_SUCCESS_HINT}
+                            log.warning("served an identical %s call from cache", name)
+                        else:
+                            result = self.mcp.call(name, arguments)
+                            if name in dataset_writers:
+                                # Even a failed normalization can persist a dataset.
+                                # Invalidate derived state after any actual write attempt.
+                                for prior in tuple(cached_calls):
+                                    if prior.split(":", 1)[0] in (
+                                        *dataset_writers, "validate_drawing_plan",
+                                    ):
+                                        del cached_calls[prior]
+                            if not self._is_transient_failure(result):
+                                cached_calls[key] = result
 
                 ms = int((time.perf_counter() - started) * 1000)
                 text = json.dumps(result, default=str)
@@ -269,7 +418,7 @@ class ToolOrchestrator:
                                 key: dataset[key] for key in ("name", "fields", "record_count")
                                 if key in dataset
                             }
-                        for key in ("operations", "rules", "not_implemented"):
+                        for key in ("operations", "rules", "not_implemented", "repeated_call"):
                             if key in result:
                                 compact[key] = result[key]
                     if len(json.dumps(compact)) > MAX_RESULT_CHARS:

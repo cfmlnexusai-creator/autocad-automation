@@ -31,6 +31,8 @@ from domain.exceptions import (
     AIPlanningError,
     ApprovalRejectedError,
     CadAutomationError,
+    DrawingValidationError,
+    ToolOrchestrationError,
 )
 from domain.models import (
     DrawingPlan,
@@ -48,9 +50,23 @@ from infrastructure.ai.requirement_checker import review as semantic_review
 from infrastructure.logging.setup import get_logger
 
 
-def validate_only(plans, plan: DrawingPlan) -> ValidationReport:
-    """Validate a candidate without overwriting the current job's report."""
-    return plans.validate(plan)
+def revision_rejection(previous, candidate, current, revised) -> str | None:
+    if candidate.requirements != previous.requirements:
+        return "The revision changed the confirmed requirement contract."
+    satisfied = {item.requirement_id for item in current.satisfied if item.mandatory}
+    new_satisfied = {item.requirement_id for item in revised.satisfied if item.mandatory}
+    if not satisfied <= new_satisfied:
+        return f"The revision regressed mandatory requirements {sorted(satisfied - new_satisfied)}."
+    if set(revised.contradictions) - set(current.contradictions):
+        return "The revision introduced deterministic contradictions."
+    if (new_satisfied == satisfied
+            and set(revised.contradictions) == set(current.contradictions)
+            and revised.signature() == current.signature()):
+        return "The revision repeated the same unresolved failures."
+    if revised.progress() <= current.progress():
+        return "The revision did not improve completeness."
+    return None
+
 
 log = get_logger("workflow")
 
@@ -124,11 +140,25 @@ class DrawingWorkflow:
         clarifications: list[tuple[str, str]] = []
         rounds = 0
 
+        accumulated_stats = None
         while True:
-            draft, stats = watch.time(
-                "ai_planning",
-                lambda: self.planner.plan(job_id, prompt, input_files, clarifications or None),
-            )
+            try:
+                draft, stats = watch.time(
+                    "ai_planning",
+                    lambda: self.planner.plan(job_id, prompt, input_files, clarifications or None),
+                )
+            except Exception:
+                attempt = getattr(self.planner, "last_attempt_stats", {})
+                if attempt:
+                    if accumulated_stats is not None:
+                        self._merge_stats(accumulated_stats, attempt)
+                    self._write_trace(job_dir, accumulated_stats or attempt)
+                raise
+            if accumulated_stats is not None:
+                self._merge_stats(accumulated_stats, stats)
+                stats = accumulated_stats
+            else:
+                accumulated_stats = stats
             self._write_trace(job_dir, stats)
 
             if draft.requires_clarification:
@@ -203,52 +233,57 @@ class DrawingWorkflow:
                 "requirement_verification", lambda: self.execution.check_requirements(plan)
             )
 
-            previous_gaps: frozenset | None = None
             while (
                 not requirements.passed
                 and (requirements.gaps or requirements.contradictions)
                 and corrections < self.settings.max_requirement_corrections
             ):
-                gap_signature = frozenset(
-                    (c.requirement_id, c.status) for c in requirements.gaps
-                ) | frozenset(requirements.contradictions)
-                if previous_gaps is not None and gap_signature == previous_gaps:
-                    log.warning(
-                        "requirement correction is not converging; stopping after "
-                        "%d round(s)", corrections
-                    )
+                feedback = requirements.as_feedback()
+                log.warning("Plan incomplete (round %d):\n%s", corrections + 1, feedback)
+                if any(table.get("overflow") for table in requirements.table_integrity):
+                    # The permitted fitting options have already been exhausted.
                     break
-                previous_gaps = gap_signature
                 corrections += 1
-                log.warning(
-                    "plan is valid but incomplete (round %d): %s",
-                    corrections,
-                    [c.requirement_id for c in requirements.gaps],
-                )
-                feedback = REQUIREMENT_FEEDBACK_TEMPLATE.format(gaps=requirements.as_feedback())
-                revised, revise_stats = watch.time(
-                    "ai_planning",
-                    lambda: self.planner.revise(job_id, prompt, input_files, draft, feedback),
-                )
+                try:
+                    revised, revise_stats = watch.time(
+                        "ai_planning",
+                        lambda: self.planner.revise(
+                            job_id, prompt, input_files, draft,
+                            REQUIREMENT_FEEDBACK_TEMPLATE.format(gaps=feedback),
+                        ),
+                    )
+                except (AIPlanningError, ToolOrchestrationError) as exc:
+                    attempt = getattr(self.planner, "last_attempt_stats", {})
+                    if attempt:
+                        self._merge_stats(stats, attempt)
+                        self._write_trace(job_dir, stats)
+                    log.warning("Correction stopped: %s", exc.message)
+                    break
                 self._merge_stats(stats, revise_stats)
                 self._write_trace(job_dir, stats)
 
                 candidate = self._finalise(job_id, prompt, revised, stats, drawing_name)
-                candidate_validation = watch.time(
-                    "plan_validation", lambda: validate_only(self.plans, candidate)
-                )
+                candidate_validation = self.plans.validate(candidate, persist=False)
                 if not candidate_validation.passed:
-                    log.warning("the corrected plan does not validate; keeping the previous one")
+                    log.warning("Revision rejected: %s", candidate_validation.as_feedback())
+                    break
+                candidate_requirements = self.execution.check_requirements(candidate, persist=False)
+                rejection = revision_rejection(plan, candidate, requirements, candidate_requirements)
+                if rejection:
+                    log.warning("Revision rejected: %s\n%s", rejection,
+                                candidate_requirements.as_feedback())
                     break
 
-                draft, plan, validation = revised, candidate, candidate_validation
-                self.plans.save(plan)
-                requirements = watch.time(
-                    "requirement_verification", lambda: self.execution.check_requirements(plan)
+                draft, plan, validation, requirements = (
+                    revised, candidate, candidate_validation, candidate_requirements
                 )
+                self.plans.save(plan)
+                self.plans.validate(plan)
+                self.execution.save_requirement_report(plan, requirements)
 
             # Whatever arithmetic could not settle gets a labelled semantic pass.
-            if requirements.unverifiable and self.settings.semantic_requirement_review:
+            if (requirements.unverifiable and not requirements.contradictions
+                    and self.settings.semantic_requirement_review):
                 reviewed_context = self.plans.context_hashes(plan)
                 requirements = watch.time(
                     "requirement_semantic_review",
@@ -317,6 +352,14 @@ class DrawingWorkflow:
                     "job_id": plan.job_id,
                     "problems": [f"[{i.code}] {i.message}" for i in validation.errors[:20]],
                 },
+            )
+
+        if outcome.requirements is None or not outcome.requirements.passed:
+            raise DrawingValidationError(
+                "Mandatory drawing requirements remain unresolved.",
+                details={"job_id": plan.job_id, "problems": (
+                    outcome.requirements.as_feedback() if outcome.requirements else "No requirement report."
+                )},
             )
 
         import time as _time

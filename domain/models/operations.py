@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from domain.models.common import Justify, OperationSource, Point
 
@@ -132,6 +132,42 @@ class DrawCirclesFromData(BaseOperation):
     radius: float | None = Field(default=None, gt=0, description="Constant radius.")
 
 
+class DrawLinesFromData(BaseOperation):
+    """One line per record, with each ordinate read from data or fixed explicitly.
+
+    A column layout needs a grid line per axis, a keyplan needs its reference
+    axes, a section needs its level lines. Without this the only route was one
+    explicit draw_line per line, so a twenty-column layout cost the model nine
+    hand-written operations -- or, as happened on the poc1 sample, a sprawl of
+    derived datasets looking for a data-driven route that did not exist.
+    """
+
+    type: Literal["draw_lines_from_data"]
+    layer: str
+    dataset: str
+    x1_field: str | None = None
+    y1_field: str | None = None
+    x2_field: str | None = None
+    y2_field: str | None = None
+    x1: FiniteFloat | None = None
+    y1: FiniteFloat | None = None
+    x2: FiniteFloat | None = None
+    y2: FiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def verify_endpoint_sources(self):
+        fields = []
+        for axis in ("x1", "y1", "x2", "y2"):
+            name = getattr(self, f"{axis}_field")
+            value = getattr(self, axis)
+            if (name is None) == (value is None):
+                raise ValueError(f"Provide exactly one of {axis}_field or {axis}")
+            fields.append(name)
+        if not any(fields):
+            raise ValueError("At least one ordinate must come from a dataset field")
+        return self
+
+
 class TableColumn(BaseModel):
     """One column of a data-driven table."""
 
@@ -139,7 +175,14 @@ class TableColumn(BaseModel):
 
     field: str = Field(description="Dataset field this column displays.")
     heading: str = Field(min_length=1, max_length=60)
-    width: float = Field(gt=0, description="Column width in drawing units.")
+    width: float | None = Field(
+        default=None, gt=0,
+        description=(
+            "Column width in drawing units. Give it only when the user asked "
+            "for a specific width; leave it null and Python sizes the column to "
+            "fit its heading and every value it has to display."
+        ),
+    )
     align: Justify = "left"
     heading_width_factor: float = Field(default=1.0, ge=0.5, le=1.0)
 
@@ -158,7 +201,14 @@ class DrawTableFromData(BaseOperation):
     #: Lower-left corner of the table body.
     origin: Point
     columns: list[TableColumn] = Field(min_length=1, max_length=40)
-    row_height: float = Field(gt=0)
+    row_height: float | None = Field(
+        default=None, gt=0,
+        description=(
+            "Row height in drawing units. Give it only when the user asked for "
+            "one; leave it null and Python sizes the row so the text fits and "
+            "stays readable."
+        ),
+    )
     text_height: float = Field(gt=0)
     header_height: float | None = Field(default=None, gt=0)
     cell_padding: float = Field(default=0.0, ge=0)
@@ -204,6 +254,7 @@ Operation = Annotated[
         AddDimension,
         DrawRectanglesFromData,
         DrawCirclesFromData,
+        DrawLinesFromData,
         AddTextsFromData,
         DrawTableFromData,
     ],
@@ -221,6 +272,7 @@ OPERATION_TYPES: tuple[type[BaseOperation], ...] = (
     AddDimension,
     DrawRectanglesFromData,
     DrawCirclesFromData,
+    DrawLinesFromData,
     AddTextsFromData,
     DrawTableFromData,
 )
@@ -235,6 +287,7 @@ DATA_DRIVEN_OPERATIONS = frozenset(
     {
         "draw_rectangles_from_data",
         "draw_circles_from_data",
+        "draw_lines_from_data",
         "add_texts_from_data",
         "draw_table_from_data",
     }
@@ -243,6 +296,37 @@ DATA_DRIVEN_OPERATIONS = frozenset(
 #: Operations whose field references are named per column rather than in
 #: ``*_field`` attributes. Validation has to look inside them.
 COLUMNAR_OPERATIONS = frozenset({"draw_table_from_data"})
+
+#: The primitive kinds each operation expands into. Declared here so that
+#: anything reasoning about "what does this operation produce" agrees with the
+#: expander, and so a coverage filter can never be aliased to one primitive of
+#: an operation that produces several: a table becomes both rules and text, and
+#: counting only its text would hide every missing border.
+#: ``tools/regression_check.py`` checks these against what expansion emits.
+PRIMITIVE_KINDS_BY_OPERATION: dict[str, frozenset[str]] = {
+    "create_layer": frozenset({"create_layer"}),
+    "draw_line": frozenset({"draw_line"}),
+    "draw_polyline": frozenset({"draw_polyline"}),
+    "draw_rectangle": frozenset({"draw_rectangle"}),
+    "draw_circle": frozenset({"draw_circle"}),
+    "draw_arc": frozenset({"draw_arc"}),
+    "add_text": frozenset({"add_text"}),
+    "add_dimension": frozenset({"add_dimension"}),
+    "draw_rectangles_from_data": frozenset({"draw_rectangle"}),
+    "draw_circles_from_data": frozenset({"draw_circle"}),
+    "draw_lines_from_data": frozenset({"draw_line"}),
+    "add_texts_from_data": frozenset({"add_text"}),
+    "draw_table_from_data": frozenset({"draw_line", "add_text"}),
+}
+
+#: Operations that expand into exactly one primitive kind. Only these have an
+#: unambiguous primitive to be named by, so only these may be used as an alias
+#: for one.
+SINGLE_PRIMITIVE_OPERATIONS: dict[str, str] = {
+    name: next(iter(kinds))
+    for name, kinds in PRIMITIVE_KINDS_BY_OPERATION.items()
+    if len(kinds) == 1
+}
 
 
 def operation_schemas() -> dict[str, dict]:

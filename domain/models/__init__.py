@@ -47,6 +47,7 @@ from domain.models.requirements import (
     RequirementCoverage,
     RequirementKind,
     RequirementReport,
+    TableRequirement,
     VerificationMethod,
 )
 from domain.models.plan import (
@@ -116,6 +117,7 @@ __all__ = [
     "RequirementCoverage",
     "RequirementKind",
     "RequirementReport",
+    "TableRequirement",
     "VerificationMethod",
     "DrawingPlan",
     "PlanDraft",

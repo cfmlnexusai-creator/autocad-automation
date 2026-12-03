@@ -40,7 +40,14 @@ def register(mcp) -> None:
         """Save a derived dataset using registered transforms and retained source row IDs.
 
         Group sorts equal keys together. Distinct retains the first matching row.
-        Index and grid fields are presentation coordinates or labels.
+        Index and grid fields are presentation coordinates or labels. Cast
+        re-reads a field as a number or as text: use it after filtering a
+        key/value sheet down to its numeric rows, so a dimension stored in a
+        mixed column can be used as a number. A value that cannot be read is an
+        error naming the row, never a default.
+
+        Transform only what the request asks for: sorting or filtering a
+        schedule nobody asked to reorder changes the client's data.
         """
         store = DatasetStore(Settings.load().outputs_dir)
         try:
@@ -196,7 +203,8 @@ def register(mcp) -> None:
         units: str = "mm",
         max_rows: int | None = None,
     ) -> dict[str, Any]:
-        """Extract a named dataset from a sheet using a column mapping you choose.
+        """Extract a named dataset. Each mapping requires field and the exact source_header
+        (or source_column_index). Use kind="text" for identifiers with leading zeros.
 
         This is how unfamiliar files become usable: you decide which source
         column means what, and Python reads the values deterministically. The

@@ -277,6 +277,10 @@ class AutoCadConnection:
         app = self.connect()
         return str(self._retry(lambda: app.ActiveDocument.Name))
 
+    def read_com(self, action):
+        """Run a read-only COM query with the normal busy retry policy."""
+        return self._retry(action)
+
     @contextmanager
     def read_only_document(self, path: Path):
         """Open a source drawing for inspection and close it without saving."""

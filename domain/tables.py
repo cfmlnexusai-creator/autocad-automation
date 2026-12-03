@@ -15,16 +15,22 @@ identifiers like ``"04"`` keep their leading zero.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
 #: Rough width of one character as a fraction of text height, for the single-
 #: line font AutoCAD uses by default. Used only to warn about overflow -- it is
 #: an estimate, never a layout input.
-CHAR_WIDTH_RATIO = 0.96
+CHAR_WIDTH_RATIO = 1.05
+DEFAULT_MIN_WIDTH_FACTOR = 0.70
 
 #: Gap between the table and its title, as a multiple of the title height.
 TITLE_GAP_RATIO = 0.8
+
+#: Row height as a multiple of text height when none was requested. Enough
+#: clear space above and below the glyphs to stay legible when plotted.
+DEFAULT_ROW_HEIGHT_RATIO = 1.8
 
 
 @dataclass
@@ -39,6 +45,8 @@ class ColumnLayout:
     x_left: float
     x_right: float
     heading_width_factor: float
+    #: True when the width was computed to fit the content rather than requested.
+    width_from_content: bool = False
 
     def text_x(self, padding: float) -> float:
         if self.align == "left":
@@ -116,6 +124,29 @@ def estimate_text_width(text: str, height: float) -> float:
     return len(text) * height * CHAR_WIDTH_RATIO
 
 
+def required_column_width(
+    heading: str,
+    values: list[str],
+    text_height: float,
+    cell_padding: float,
+) -> float:
+    """The narrowest column that fits its heading and every one of its values.
+
+    Deciding whether "Bars per Member" fits in 25 mm is arithmetic over a text
+    width estimate, so Python does it. Asking the model to guess a width is how
+    a schedule ends up with eight unreadable columns and a plan that cannot
+    pass verification however many times it is revised.
+
+    The result is rounded up to a whole drawing unit, so an auto-sized table
+    still has tidy coordinates.
+    """
+    widest = max(
+        (estimate_text_width(text, text_height) for text in [heading, *values] if text),
+        default=text_height,
+    )
+    return math.ceil(widest + 2 * cell_padding)
+
+
 def build_table_layout(
     *,
     origin: tuple[float, float],
@@ -131,6 +162,7 @@ def build_table_layout(
     title: str | None = None,
     subtitle: str | None = None,
     title_height: float | None = None,
+    min_width_factor: float = DEFAULT_MIN_WIDTH_FACTOR,
 ) -> TableLayout:
     """Compute every line and every cell position for a table.
 
@@ -149,19 +181,33 @@ def build_table_layout(
     resolved: list[ColumnLayout] = []
     cursor = x0
     for index, column in enumerate(columns):
-        width = float(column["width"])
+        name = str(column["field"])
+        heading = str(column.get("heading") or column["field"])
+        requested = column.get("width")
+        from_content = requested is None
+        if from_content:
+            # No width was asked for, so fit the content rather than guess.
+            width = required_column_width(
+                heading,
+                [format_cell(record.get(name)) for record in records],
+                text_height,
+                cell_padding,
+            )
+        else:
+            width = float(requested)
         if width <= 0:
             raise ValueError(f"column {column.get('heading', index)!r} has a non-positive width")
         resolved.append(
             ColumnLayout(
                 index=index,
-                field=str(column["field"]),
-                heading=str(column.get("heading") or column["field"]),
+                field=name,
+                heading=heading,
                 width=width,
                 align=str(column.get("align") or "left"),
                 x_left=cursor,
                 x_right=cursor + width,
-                heading_width_factor=float(column.get("heading_width_factor", 1.0)),
+                heading_width_factor=float(column.get("heading_width_factor") or 1.0),
+                width_from_content=from_content,
             )
         )
         cursor += width
@@ -205,12 +251,15 @@ def build_table_layout(
         layout.vertical_lines.append((x, y0, y_top))
 
     def place(text: str, column: ColumnLayout, y_centre: float, **extra) -> None:
-        available = column.width - 2 * cell_padding
+        available = max(0.0, column.width - 2 * cell_padding)
         heading = extra["kind"] == "heading"
         height = header_height if heading else row_height
-        width_factor = column.heading_width_factor if heading else 1.0
-        needed = estimate_text_width(text, text_height) * width_factor
-        overflows = (needed > available or text_height > height) and bool(text)
+        requested_factor = column.heading_width_factor if heading else 1.0
+        estimated_width = estimate_text_width(text, text_height)
+        fit_factor = available / estimated_width if estimated_width else 1.0
+        width_factor = max(min_width_factor, min(requested_factor, fit_factor))
+        needed = estimated_width * width_factor
+        overflows = (needed > available + 1e-9 or text_height > height) and bool(text)
         placement = CellPlacement(
             text=text,
             x=column.text_x(cell_padding),
@@ -230,7 +279,14 @@ def build_table_layout(
                     "field": column.field,
                     "text": text,
                     "column_width": column.width,
-                    "estimated_text_width": round(needed, 1),
+                    "available_width": available,
+                    "required_width": round(needed, 3),
+                    "unscaled_estimated_width": round(estimated_width, 3),
+                    "minimum_width_factor": min_width_factor,
+                    "available_height": height,
+                    "text_height": text_height,
+                    "column_index": column.index,
+                    "part": extra["kind"],
                     "row_index": extra.get("row_index"),
                     "source_row": extra.get("source_row"),
                 }
@@ -239,7 +295,8 @@ def build_table_layout(
     # --- headings ---------------------------------------------------------- #
     heading_y = header_y_bottom + header_height / 2.0
     for column in resolved:
-        place(column.heading, column, heading_y, kind="heading", column_index=column.index)
+        place(column.heading, column, heading_y, kind="heading", column_index=column.index,
+              field=column.field)
 
     # --- cells, first record at the top ------------------------------------ #
     for row_index, record in enumerate(records):
@@ -274,3 +331,54 @@ def build_table_layout(
         )
 
     return layout
+
+
+def resolved_row_height(op, standards: dict | None = None) -> float:
+    """The row height the layout will use.
+
+    A row shorter than its own text can never pass verification, and no
+    revision can fix it because the model cannot measure text. When no height
+    was requested, derive one from the text height instead of guessing.
+    """
+    if op.row_height is not None:
+        return float(op.row_height)
+    ratio = float((standards or {}).get("table_row_height_ratio", DEFAULT_ROW_HEIGHT_RATIO))
+    if ratio < 1.0:
+        raise ValueError("table_row_height_ratio must be at least 1.0")
+    return float(op.text_height) * ratio
+
+
+def resolved_column_widths(op, records: list[dict[str, Any]]) -> list[float]:
+    """The widths the layout will actually use.
+
+    Validation and verification both need a table's extent before the layout
+    exists, and a column with no requested width is sized from its content.
+    Resolving that here keeps every caller agreeing with the drawing.
+    """
+    return [
+        float(column.width) if column.width is not None
+        else required_column_width(
+            column.heading or column.field,
+            [format_cell(record.get(column.field)) for record in records],
+            op.text_height,
+            op.cell_padding,
+        )
+        for column in op.columns
+    ]
+
+
+def layout_for_table(op, records, standards: dict | None = None) -> TableLayout:
+    """Apply the same presentation policy during expansion and verification."""
+    minimum = float((standards or {}).get("table_min_text_width_factor", DEFAULT_MIN_WIDTH_FACTOR))
+    if not 0.5 <= minimum <= 1.0:
+        raise ValueError("table_min_text_width_factor must be between 0.5 and 1.0")
+    row_height = resolved_row_height(op, standards)
+    return build_table_layout(
+        origin=op.origin, columns=[column.model_dump() for column in op.columns],
+        records=records, row_height=row_height,
+        header_height=op.header_height or row_height, text_height=op.text_height,
+        cell_padding=op.cell_padding, show_row_separators=op.show_row_separators,
+        show_column_separators=op.show_column_separators,
+        show_outer_border=op.show_outer_border, title=op.title, subtitle=op.subtitle,
+        title_height=op.title_height, min_width_factor=minimum,
+    )

@@ -67,7 +67,10 @@ def planning_session(settings: Settings | None = None):
     settings = settings or Settings.load()
     client = build_openai_client(settings)
 
-    mcp = McpStdioClient(startup_timeout_s=settings.mcp_startup_timeout_s)
+    mcp = McpStdioClient(
+        startup_timeout_s=settings.mcp_startup_timeout_s,
+        env={"AUTOCAD_MCP_JOB_ROOT": str(settings.outputs_dir.resolve())},
+    )
     mcp.start()
     try:
         planner = DrawingPlanner(settings=settings, client=client, mcp=mcp)

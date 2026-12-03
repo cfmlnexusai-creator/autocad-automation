@@ -12,7 +12,12 @@ back as a revision request rather than being accepted or silently patched.
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from pydantic import ValidationError
+
+from domain.models.program import EXPECTED_ENTITY_TYPE
 
 from application.services.dataset_service import DatasetStore
 from config.settings import VERSIONS, Settings
@@ -37,6 +42,8 @@ from infrastructure.ai.prompts import (
 from infrastructure.ai.tool_orchestrator import ToolOrchestrator
 from infrastructure.logging.setup import get_logger
 from infrastructure.mcp.client import McpStdioClient
+from domain.models.operations import PRIMITIVE_KINDS_BY_OPERATION
+from domain.validators.requirements import resolve_invariants
 from interfaces.mcp.tools import PLANNING_SAFE_TOOLS
 
 log = get_logger("ai.planner")
@@ -57,6 +64,7 @@ def submit_tool_definition() -> dict[str, Any]:
                 "is missing, submit with requires_clarification=true and your questions "
                 "in clarification_questions instead of inventing values."
             ),
+            "strict": True,
             "parameters": _openai_schema(draft_schema),
         },
     }
@@ -65,36 +73,57 @@ def submit_tool_definition() -> dict[str, Any]:
 #: Schema keywords that cost tokens on every single turn without changing what
 #: the model is allowed to send. Field names, types and enums carry the meaning;
 #: prose belongs in get_supported_operations, which is fetched once.
-_STRIPPED_KEYWORDS = {"title", "description", "default", "examples"}
+_SCHEMA_METADATA = {"title", "description", "default", "examples", "discriminator"}
 
 
-def _openai_schema(schema: dict, compact: bool = True) -> dict:
-    """Convert a Pydantic schema into the form OpenAI accepts, as small as possible.
+def _openai_schema(schema: dict) -> dict:
+    """Adapt Pydantic's schema to strict function calling; Python checks all constraints."""
+    result = {key: value for key, value in schema.items() if key not in _SCHEMA_METADATA}
+    for key in ("$defs", "properties"):
+        if key in result:
+            result[key] = {name: _openai_schema(child) for name, child in result[key].items()}
+    if "oneOf" in result:
+        result["anyOf"] = result.pop("oneOf")
+    if "anyOf" in result:
+        result["anyOf"] = [_openai_schema(child) for child in result["anyOf"]]
+    if "const" in result:
+        result["enum"] = [result.pop("const")]
+    if "prefixItems" in result:
+        items = result.pop("prefixItems")
+        if not all(item == items[0] for item in items):
+            raise ValueError("Strict tool schemas require homogeneous coordinate tuples")
+        result["items"] = items[0]
+    if "items" in result:
+        result["items"] = _openai_schema(result["items"])
+    if result.get("type") == "object":
+        properties = result.get("properties", {})
+        required = set(result.get("required", []))
+        for key, child in properties.items():
+            if key not in required and not any(
+                option.get("type") == "null" for option in child.get("anyOf", [])
+            ):
+                properties[key] = {"anyOf": [child, {"type": "null"}]}
+        result["required"] = list(properties)
+        result["additionalProperties"] = False
+    return result
 
-    Pydantic emits ``oneOf`` for discriminated unions where OpenAI wants
-    ``anyOf``. Beyond that, this strips documentation keywords: the full
-    submit schema is resent with every request in a planning session, so a
-    13 KB schema over twenty turns is 65k tokens of repeated prose.
-    """
 
-    def walk(node: Any) -> Any:
-        if isinstance(node, dict):
-            out: dict[str, Any] = {}
-            for key, value in node.items():
-                if key == "oneOf":
-                    out["anyOf"] = [walk(v) for v in value]
-                elif key == "discriminator":
-                    continue
-                elif compact and key in _STRIPPED_KEYWORDS:
-                    continue
-                else:
-                    out[key] = walk(value)
-            return out
-        if isinstance(node, list):
-            return [walk(v) for v in node]
-        return node
+def _parse_draft(arguments: dict) -> PlanDraft:
+    """Apply optional defaults without removing unknown or required properties."""
+    return PlanDraft.from_tool_arguments(arguments)
 
-    return walk(schema)
+
+def _schema_feedback(exc: ValidationError) -> dict:
+    return {
+        "accepted": False, "reason": "schema_invalid",
+        "errors": [
+            {"path": ".".join(str(part) for part in error["loc"]),
+             "code": error["type"], "message": error["msg"]}
+            for error in exc.errors(include_url=False, include_input=False)[:25]
+        ],
+        "hint": "Summarize each requirement within 300 characters. Use a table object with dataset and ordered fields for table requirements. "
+                "Use null for unused structured-tool options.",
+    }
 
 
 class DrawingPlanner:
@@ -107,6 +136,31 @@ class DrawingPlanner:
         self.client = client
         self.mcp = mcp
         self.model = client.model
+        self.last_attempt_stats: dict = {}
+
+    def _run_tools(self, orchestrator, messages, started_at, **kwargs):
+        import time
+
+        try:
+            return orchestrator.run(messages, **kwargs)
+        finally:
+            usage = self.client.usage
+            self.last_attempt_stats = {
+                "model": self.model,
+                "prompt_version": PROMPT_VERSION,
+                "tool_schema_version": VERSIONS["tool_schema"],
+                "planning_rounds": 1,
+                "planning_duration_s": round(time.perf_counter() - started_at, 2),
+                "tool_calls": len(orchestrator.trace.entries),
+                "trace": orchestrator.trace.as_list(),
+                "prompt_tokens": usage.prompt_tokens,
+                "completion_tokens": usage.completion_tokens,
+                "cached_tokens": usage.cached_tokens,
+                "api_calls": usage.calls,
+                "estimated_cost_usd": self.settings.price_for(
+                    self.model, usage.prompt_tokens, usage.completion_tokens, usage.cached_tokens
+                ),
+            }
 
     def plan(
         self,
@@ -143,21 +197,16 @@ class DrawingPlanner:
         )
 
         accepted: PlanDraft | None = None
-        rounds = 0
 
         def on_submit(arguments: dict) -> tuple[bool, Any]:
             """Validate the submission; reject it back to the model if it is wrong."""
             nonlocal accepted
             try:
-                draft = PlanDraft.model_validate(arguments)
-            except Exception as exc:
-                log.warning("rejected submission: schema invalid")
-                return False, {
-                    "accepted": False,
-                    "reason": "schema_invalid",
-                    "errors": str(exc)[:3000],
-                    "hint": "Check get_supported_operations for the exact operation schemas.",
-                }
+                draft = _parse_draft(arguments)
+            except ValidationError as exc:
+                feedback = _schema_feedback(exc)
+                log.warning("rejected submission: %s", feedback["errors"])
+                return False, feedback
 
             problems = self._pre_checks(draft, job_id)
             if problems:
@@ -171,26 +220,15 @@ class DrawingPlanner:
             accepted = draft
             return True, draft
 
-        reason, payload, _ = orchestrator.run(
-            messages,
+        reason, payload, _ = self._run_tools(
+            orchestrator, messages, started_at,
             terminal_tools={SUBMIT_TOOL: on_submit},
             extra_tool_defs=[submit_tool_definition()],
+            initial_tools=frozenset({"inspect_sheet", "inspect_workbook", "read_sheet_range"})
+            if input_files else None,
         )
-        rounds += 1
 
-        if reason == "no_tool_call" and isinstance(payload, str) and payload.strip():
-            # The model answered in prose instead of submitting. Almost always
-            # it is asking for something it refuses to invent, which is the
-            # right instinct expressed the wrong way -- turn it into a proper
-            # clarification rather than failing the job.
-            log.warning("planner replied in prose; treating it as a clarification request")
-            accepted = PlanDraft(
-                drawing_name="(clarification required)",
-                requires_clarification=True,
-                missing_information=["The planner did not submit a plan; see its question."],
-                clarification_questions=[payload.strip()[:1500]],
-            )
-        elif reason != "submitted" or accepted is None:
+        if reason != "submitted" or accepted is None:
             raise AIPlanningError(
                 "The planner finished without submitting a drawing plan.",
                 details={
@@ -200,25 +238,7 @@ class DrawingPlanner:
                 },
             )
 
-        stats = {
-            "planning_duration_s": round(_time.perf_counter() - started_at, 2),
-            "prompt_version": PROMPT_VERSION,
-            "tool_schema_version": VERSIONS["tool_schema"],
-            "model": self.model,
-            "tool_calls": len(orchestrator.trace.entries),
-            "planning_rounds": rounds,
-            "prompt_tokens": self.client.usage.prompt_tokens,
-            "completion_tokens": self.client.usage.completion_tokens,
-            "cached_tokens": self.client.usage.cached_tokens,
-            "api_calls": self.client.usage.calls,
-            "estimated_cost_usd": self.settings.price_for(
-                self.model,
-                self.client.usage.prompt_tokens,
-                self.client.usage.completion_tokens,
-                self.client.usage.cached_tokens,
-            ),
-            "trace": orchestrator.trace.as_list(),
-        }
+        stats = self.last_attempt_stats.copy()
         log.info(
             "plan accepted: %d operations after %d tool call(s)",
             len(accepted.operations), stats["tool_calls"],
@@ -238,6 +258,11 @@ class DrawingPlanner:
 
         started_at = _time.perf_counter()
         files_block = "\n".join(f"- {f}" for f in input_files) or "- (none provided)"
+        store = DatasetStore(self.settings.outputs_dir)
+        saved_datasets = {}
+        for name, fields in self._dataset_fields(job_id).items():
+            dataset = store.load(job_id, name)
+            saved_datasets[name] = {"fields": fields, "records": len(dataset.records)}
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {
@@ -250,13 +275,18 @@ class DrawingPlanner:
                 "role": "assistant",
                 "content": "Previously submitted plan:\n" + previous.model_dump_json(),
             },
-            {"role": "user", "content": VALIDATION_FEEDBACK_TEMPLATE.format(issues=issues)},
+            {"role": "user", "content": (
+                "Datasets already available for this job (including unused derived inputs):\n"
+                + json.dumps(saved_datasets, separators=(",", ":"))
+                + "\nReuse these in drawing operations.\n"
+                + VALIDATION_FEEDBACK_TEMPLATE.format(issues=issues)
+            )},
         ]
 
         orchestrator = ToolOrchestrator(
             client=self.client,
             mcp=self.mcp,
-            allowed_tools=PLANNING_SAFE_TOOLS,
+            allowed_tools=PLANNING_SAFE_TOOLS - {"get_normalized_data", "transform_normalized_data"},
             max_tool_calls=max(6, self.settings.max_tool_calls // 2),
         )
         accepted: PlanDraft | None = None
@@ -264,32 +294,22 @@ class DrawingPlanner:
         def on_submit(arguments: dict) -> tuple[bool, Any]:
             nonlocal accepted
             try:
-                candidate = PlanDraft.model_validate(arguments)
-            except Exception as exc:
-                return False, {
-                    "accepted": False, "reason": "schema_invalid", "errors": str(exc)[:3000]
-                }
+                candidate = _parse_draft(arguments)
+            except ValidationError as exc:
+                return False, _schema_feedback(exc)
             problems = self._pre_checks(candidate, job_id)
             if problems:
                 return False, {
                     "accepted": False, "reason": "validation_failed", "errors": problems
                 }
-            if previous.operations and len(candidate.operations) < len(previous.operations):
-                # A correction that drops work is not a correction.
-                return False, {
-                    "accepted": False,
-                    "reason": "regression",
-                    "errors": [
-                        f"the revised plan has {len(candidate.operations)} operations, fewer "
-                        f"than the {len(previous.operations)} it is correcting. Keep every "
-                        "operation that already worked and ADD what is missing."
-                    ],
-                }
+            if candidate.requirements != previous.requirements:
+                return False, {"accepted": False, "reason": "requirement_contract_changed",
+                               "errors": ["Preserve the original requirements exactly."]}
             accepted = candidate
             return True, accepted
 
-        reason, payload, _ = orchestrator.run(
-            messages,
+        reason, payload, _ = self._run_tools(
+            orchestrator, messages, started_at,
             terminal_tools={SUBMIT_TOOL: on_submit},
             extra_tool_defs=[submit_tool_definition()],
         )
@@ -299,23 +319,7 @@ class DrawingPlanner:
                 details={"reason": reason, "last_message": str(payload)[:1000]},
             )
 
-        return accepted, {
-            "planning_duration_s": round(_time.perf_counter() - started_at, 2),
-            "tool_calls": len(orchestrator.trace.entries),
-            "trace": orchestrator.trace.as_list(),
-            "prompt_tokens": self.client.usage.prompt_tokens,
-            "completion_tokens": self.client.usage.completion_tokens,
-            "cached_tokens": self.client.usage.cached_tokens,
-            "api_calls": self.client.usage.calls,
-            "estimated_cost_usd": self.settings.price_for(
-                self.model,
-                self.client.usage.prompt_tokens,
-                self.client.usage.completion_tokens,
-                self.client.usage.cached_tokens,
-            ),
-        }
-
-    # -- cheap checks done before the expensive ones ----------------------- #
+        return accepted, self.last_attempt_stats.copy()
 
     def _dataset_fields(self, job_id: str) -> dict[str, list[str]]:
         """The fields each normalised dataset actually has, for this job."""
@@ -354,6 +358,7 @@ class DrawingPlanner:
             referenced: list[tuple[str, str]] = []
             for attr in (
                 "x_field", "y_field", "width_field", "height_field",
+                "x1_field", "y1_field", "x2_field", "y2_field",
                 "radius_field", "diameter_field", "text_field",
             ):
                 value = getattr(op, attr, None)
@@ -364,13 +369,12 @@ class DrawingPlanner:
 
             for attr, value in referenced:
                 if value not in fields:
-                    problems.append(
-                        f"{op.id}: {attr}={value!r} is not a field of dataset "
-                        f"{dataset_name!r}. Available fields: {sorted(fields)}. "
-                        "Do not invent coordinate fields; a schedule has no "
-                        "coordinates, so use draw_table_from_data, which computes "
-                        "every position itself."
-                    )
+                    message = (f"{op.id}: {attr}={value!r} is not a field of dataset "
+                               f"{dataset_name!r}. Available fields: {sorted(fields)}.")
+                    if op.type == "draw_lines_from_data":
+                        message += (" For a fixed line ordinate, use its numeric coordinate "
+                                    "option and leave its field option unset.")
+                    problems.append(message)
         return problems
 
     def _pre_checks(self, draft: PlanDraft, job_id: str | None = None) -> list[str]:
@@ -396,7 +400,98 @@ class DrawingPlanner:
                 "countable. Every drawing operation must then list the requirement "
                 "ids it serves in `satisfies`."
             )
+        requirements = {r.id: r for r in draft.requirements}
+        if len(requirements) != len(draft.requirements):
+            problems.append("Requirement IDs must be unique.")
+        table_claims = {
+            claimed
+            for op in draft.operations if op.type == "draw_table_from_data"
+            for claimed in op.satisfies
+        }
+        for requirement in draft.requirements:
+            if requirement.table and requirement.coverage:
+                problems.append(
+                    f"{requirement.id} has a table rule for dataset "
+                    f"{requirement.table.dataset!r} and a coverage rule for dataset "
+                    f"{requirement.coverage.dataset!r}. A table requirement takes the "
+                    "table rule only: set coverage to null. If the two datasets are "
+                    "both really required, state them as two requirements."
+                )
+            # A table rule describes a draw_table_from_data operation. Catching
+            # it here costs one message in this session; letting it through
+            # costs a full verification pass and a correction round that cannot
+            # succeed, which is how these plans used to burn their budget.
+            if requirement.table and requirement.id not in table_claims:
+                served = sorted({
+                    op.type for op in draft.operations if requirement.id in op.satisfies
+                } - {"create_layer"})
+                problems.append(
+                    f"{requirement.id} has a table rule but no draw_table_from_data "
+                    f"operation claims it"
+                    + (f"; it is served by {served}" if served else "")
+                    + ". Use a table rule only for a table. For countable geometry use a "
+                      "coverage rule with the dataset and mode; for a property of the "
+                      "drawing process state the requirement on its own with both rules null."
+                )
+            if requirement.coverage:
+                invalid = set(requirement.coverage.entity_kinds or ()) - EXPECTED_ENTITY_TYPE.keys()
+                if invalid:
+                    problems.append(
+                        f"{requirement.id}: unsupported primitive filters {sorted(invalid)}. "
+                        f"Use the expanded primitive kinds: "
+                        f"{sorted(EXPECTED_ENTITY_TYPE)}."
+                    )
+                # A filter naming a primitive the claiming operations never emit
+                # counts nothing and reports "expected 1, found 0", which looks
+                # like missing geometry rather than a mis-stated filter. The
+                # operations declare what they produce, so say which it is.
+                wanted = set(requirement.coverage.entity_kinds or ())
+                claiming = [
+                    op for op in draft.operations
+                    if requirement.id in op.satisfies and op.type != "create_layer"
+                ]
+                # A countable requirement claimed only by setup operations can
+                # only ever count zero, and the report then reads as missing
+                # geometry instead of a missing association.
+                if not claiming:
+                    setup = [op.id for op in draft.operations
+                             if requirement.id in op.satisfies]
+                    problems.append(
+                        f"{requirement.id} has a coverage rule but no drawing operation "
+                        f"claims it"
+                        + (f"; only {setup} claim it, and those create layers rather than "
+                           "entities" if setup else "")
+                        + ". Add the requirement id to the operation that actually draws "
+                          "it, or the count can only be zero."
+                    )
+                producible = {
+                    kind for op in claiming
+                    for kind in PRIMITIVE_KINDS_BY_OPERATION.get(op.type, ())
+                }
+                if wanted and claiming and not (wanted & producible):
+                    served = ", ".join(
+                        f"{op.id} ({op.type}) produces "
+                        f"{sorted(PRIMITIVE_KINDS_BY_OPERATION.get(op.type, ()))}"
+                        for op in claiming[:4]
+                    )
+                    problems.append(
+                        f"{requirement.id}: coverage.entity_kinds {sorted(wanted)} names no "
+                        f"primitive its claiming operations produce, so it would count zero. "
+                        f"{served}. Filter on one of {sorted(producible)}, or claim the "
+                        "requirement from the operation that does produce it."
+                    )
         for op in draft.operations:
+            if op.type == "draw_table_from_data":
+                for claimed in op.satisfies:
+                    requirement = requirements.get(claimed)
+                    # A requirement stating a capability invariant has no table
+                    # rule by design and is verified against the source file, so
+                    # a table operation may name it. Demanding a table rule here
+                    # is what made such a requirement unsatisfiable by any plan.
+                    if (requirement is not None and requirement.table is None
+                            and not resolve_invariants(requirement)):
+                        problems.append(f"{op.id} -> {claimed}: a table requires a table rule "
+                                        "with dataset and ordered fields; omit coverage.")
             for claimed in op.satisfies:
                 if claimed not in requirement_ids:
                     problems.append(
@@ -448,7 +543,7 @@ class DrawingPlanner:
                 validation = validate_plan(candidate, datasets, self.settings.standards())
                 problems.extend(issue.as_feedback_line() for issue in validation.errors)
                 if validation.passed:
-                    expand_plan(candidate, datasets)
+                    expand_plan(candidate, datasets, self.settings.standards())
             except (DatasetError, PlanExpansionError) as exc:
                 problems.append(f"{exc.code}: {exc.message}")
 

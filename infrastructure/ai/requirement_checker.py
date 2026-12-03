@@ -46,6 +46,37 @@ def _operation_summary(plan: DrawingPlan) -> list[str]:
     return lines
 
 
+def _verified_facts(report: RequirementReport) -> dict:
+    """What the deterministic passes already proved about this drawing."""
+    return {
+        "tables": [
+            {
+                "operation": finding.get("operation_id"),
+                "dataset": finding.get("dataset"),
+                "source_records": finding.get("source_records"),
+                "records_drawn": finding.get("records_drawn"),
+                "columns": finding.get("columns"),
+                "headings_drawn": finding.get("headings_drawn"),
+                "cells_drawn": finding.get("cells_drawn"),
+                "empty_cells": finding.get("empty_cells"),
+                "text_overflows": len(finding.get("overflow") or []),
+                "value_mismatches": len(finding.get("mismatches") or []),
+                "problems": finding.get("problems") or [],
+            }
+            for finding in report.table_integrity
+        ],
+        "capability_invariants": [
+            {"invariant": item["invariant"], "status": item["status"],
+             "values_checked_against_source": item.get("checked")}
+            for item in report.invariants
+        ],
+        "requirements_already_settled": [
+            {"id": item.requirement_id, "status": item.status, "method": item.method}
+            for item in report.coverage if item.status != "unverifiable"
+        ],
+    }
+
+
 def review(
     client: OpenAIClient, plan: DrawingPlan, report: RequirementReport
 ) -> RequirementReport:
@@ -63,6 +94,11 @@ def review(
         ],
         "operation_counts": dict(counts),
         "operations": _operation_summary(plan)[:60],
+        # Facts the engine already established. Without these the model is
+        # guessing from operation names and says things like "no explicit
+        # mention of column headings" about a table whose eight headings were
+        # measured and drawn.
+        "verified_facts": _verified_facts(report),
     }
 
     try:

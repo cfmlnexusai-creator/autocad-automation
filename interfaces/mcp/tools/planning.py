@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import ValidationError
+
 from application.services.dataset_service import DatasetStore
 from config.settings import VERSIONS, Settings
 from domain.models import (
@@ -22,6 +24,7 @@ from domain.models import (
 )
 from domain.operations import expand_plan
 from domain.validators import validate_plan, verify_requirements
+from domain.validators.invariants import INVARIANTS
 from infrastructure.logging.setup import get_logger
 
 log = get_logger("mcp.planning")
@@ -97,6 +100,13 @@ def register(mcp) -> None:
                     "copies each value from the dataset. A schedule has no "
                     "coordinates, so add_texts_from_data cannot be used for it."
                 ),
+                "repeated_lines_come_from_data": (
+                    "Use draw_lines_from_data when a line per record is wanted: grid "
+                    "axes, level lines, setting-out lines. Both endpoints are read from "
+                    "the record, so a nine-line grid is ONE operation. Derive the "
+                    "endpoint fields with transform_normalized_data (distinct, then "
+                    "calculate or grid) rather than hand-writing a draw_line each."
+                ),
                 "geometry_is_in_an_input_file": (
                     "Use a *_from_data operation: "
                     f"{', '.join(sorted(DATA_DRIVEN_OPERATIONS))}. One operation draws every "
@@ -109,8 +119,27 @@ def register(mcp) -> None:
                     "the calculate_* tools for the arithmetic."
                 ),
             },
+            "capability_invariants": {
+                "what_they_are": (
+                    "Properties the engine proves about a drawing by checking the "
+                    "drawn values against the source file: no count and no table "
+                    "rule can express them. State such a requirement on its own "
+                    "with table and coverage null. Naming it in `invariant` is "
+                    "optional and no operation needs it in satisfies -- Python "
+                    "derives the association from the operations in the plan."
+                ),
+                "invariants": {
+                    name: {"proves": spec["description"],
+                           "established_by": spec["providers"]}
+                    for name, spec in INVARIANTS.items()
+                },
+            },
             "rules": [
                 "Every layer used must first be created by a create_layer operation.",
+                "Leave a table column width and row height null unless the user "
+                "asked for those values; Python measures the text and sizes them.",
+                "Do not sort, group or filter a dataset unless the user asked: "
+                "records are drawn in the order the source file lists them.",
                 "Operation ids must be unique; depends_on may only reference earlier ids.",
                 "Coordinates are in the plan's units, X to the right and Y upwards.",
                 "Set requires_clarification instead of inventing a value you were not given.",
@@ -141,12 +170,16 @@ def register(mcp) -> None:
         """
         settings = Settings.load()
         try:
-            draft = PlanDraft.model_validate(plan)
-        except Exception as exc:
+            # The same reader submit_drawing_plan uses, so a plan that passes
+            # this self-check is a plan that can be submitted.
+            draft = PlanDraft.from_tool_arguments(plan)
+        except ValidationError as exc:
             return {
                 "ok": False,
                 "passed": False,
-                "schema_error": str(exc)[:4000],
+                "errors": [{"path": ".".join(map(str, error["loc"])),
+                            "code": error["type"], "message": error["msg"]}
+                           for error in exc.errors(include_url=False, include_input=False)[:25]],
                 "hint": "Fix the operation objects against get_supported_operations schemas.",
             }
 
@@ -184,9 +217,9 @@ def register(mcp) -> None:
             # Expansion is the real test: it reads every referenced value out of
             # the datasets, so it catches problems schema checks cannot see.
             try:
-                program = expand_plan(candidate, datasets)
+                program = expand_plan(candidate, datasets, settings.standards())
                 entities = program.expected_entities
-                requirements = verify_requirements(candidate, program, datasets)
+                requirements = verify_requirements(candidate, program, datasets, settings.standards())
             except Exception as exc:
                 return {
                     "ok": True,

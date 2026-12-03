@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from domain.exceptions import AIUnavailableError, AIPlanningError
 from infrastructure.logging.setup import get_logger
@@ -79,6 +79,8 @@ class OpenAIClient:
         self.model = model
         self.base_url = base_url
         self.usage = Usage()
+        self.before_request: Callable[[dict], None] | None = None
+        self.request_attempts = 0
 
     def chat(
         self,
@@ -95,9 +97,17 @@ class OpenAIClient:
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
+            if any(tool.get("function", {}).get("strict") for tool in tools):
+                kwargs["parallel_tool_calls"] = False
 
+        client = self._client
+        if self.before_request is not None:
+            kwargs["max_completion_tokens"] = 4096
+            self.before_request(kwargs)
+            client = client.with_options(max_retries=0)
+        self.request_attempts += 1
         try:
-            response = self._client.chat.completions.create(**kwargs)
+            response = client.chat.completions.create(**kwargs)
         except Exception as exc:
             raise AIPlanningError(f"OpenAI request failed: {exc}") from exc
 

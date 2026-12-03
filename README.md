@@ -602,11 +602,74 @@ Python counts the distinct `y` values in the client's data, counts the
 `draw_line` primitives the claiming operations actually produce, and compares.
 `every_record`, `distinct_values` and `at_least_one` cover the countable cases.
 
-A requirement with no coverage rule is reported **`unverifiable`**, never silently
-satisfied. A separate small AI call reviews only those, labelled `ai_assisted`; it
-can never overturn arithmetic. When a plan is valid but incomplete the planner is
-asked to complete it, up to `MAX_REQUIREMENT_CORRECTIONS` times, and a revision
-that drops operations is rejected.
+### Capability invariants
+
+Not everything the user asks for is countable. "Preserve all source values
+exactly, including leading zeros" is not a quantity and not part of a table's
+requested shape -- it is a property of any operation that draws from a dataset.
+Such a requirement used to be unsatisfiable by *any* plan: there was no rule to
+count, and a rule-less requirement claimed by a table operation was rejected
+outright. The planner was asked to fix something no plan could fix, and the
+correction loop spent requests on revisions that were rejected in turn.
+
+These requirements are now settled by **capability invariants**
+(`domain/validators/invariants.py`), which the engine proves about itself:
+
+| Invariant | What is proven |
+| --- | --- |
+| `source_value_preservation` | every drawn value is the source cell: text character for character, numbers by value |
+| `record_coverage` | every source record reached the drawing |
+| `no_duplicate_records` | no source record was drawn twice |
+| `no_fabricated_values` | every data-driven value traces to a source cell |
+| `text_fits_cell` | no data-driven text overflows its space |
+
+Verification follows the provenance chain rather than the AI's metadata:
+
+```
+operation type -> dataset -> source record -> source field
+              -> expanded primitive -> expected value -> actual value
+```
+
+The normaliser keeps each record's untouched source cells in
+`NormalizedDataset.raw_records`, so "exactly" is checked against the file, not
+against the normalised copy of it. A verdict carries that chain as evidence:
+
+```json
+{"invariant": "source_value_preservation", "status": "satisfied", "checked": 64,
+ "findings": [{"operation_id": "op1", "operation_type": "draw_table_from_data",
+               "dataset": "bars_schedule", "sheet": "bars",
+               "samples": [{"source_row": 2, "field": "bar_mark",
+                            "expected_source_value": "04", "drawn": "04",
+                            "method": "exact text comparison"}]}]}
+```
+
+No operation has to list such a requirement in `satisfies`: Python derives the
+association from the operation types in the plan. The planner may name the
+invariant in `requirements[].invariant`, and the engine also recognises the
+usual phrasings, so a requirement the planner forgot to wire up is still
+verified. A requirement asserting several invariants must satisfy every one.
+
+Nothing here is a free pass. With no data-driven operation in the plan, or no
+source provenance recorded, or a declared unit conversion applied, the
+invariant is reported **missing** -- as are a lost leading zero, a dropped
+record and a text overflow.
+
+A requirement that matches neither a typed rule nor an invariant is reported
+**`unverifiable`**, never silently satisfied. A separate small AI call reviews
+only those, labelled `ai_assisted`; it is given the facts the deterministic
+passes established and can never overturn arithmetic. When a plan is valid but
+incomplete the planner is asked to complete it, up to
+`MAX_REQUIREMENT_CORRECTIONS` times, and a revision that drops operations is
+rejected.
+
+### Presentation the model cannot measure
+
+A column width and a row height are arithmetic over a text-width estimate, so
+Python owns them. Leave `width` or `row_height` null and the engine sizes the
+column to fit its heading and every value it must display, and the row to fit
+the text; a value the user *did* ask for is used exactly as given, overflow
+reported and all. A planner guessing 20 mm for a heading needing 35 mm produced
+a plan no revision could rescue, because the model cannot measure text.
 
 ## Approval security
 
@@ -937,3 +1000,6 @@ Real client input files, real prompts, real CAD standards and reference DWG
 drawings. Those will determine how much of the drawing catalogue the generic
 operation set already covers, what has to be added, and whether the throughput
 target is reachable on desktop automation.
+
+For the client sample inventory, offline preflight, budget controls, and
+read-only DWG acceptance process, see [Sample acceptance](docs/sample-acceptance.md).

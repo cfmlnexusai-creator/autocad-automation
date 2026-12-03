@@ -134,6 +134,11 @@ class NormalizedDataset(BaseModel):
     units: Units = "mm"
     fields: list[FieldMapping]
     records: list[dict[str, Any]] = Field(default_factory=list)
+    #: The source cell values behind each retained record, before coercion,
+    #: scaling or formatting, keyed by ``source_row``. Kept so source-data
+    #: integrity can be proven against the file rather than against the
+    #: normalised copy of it. Written by the normaliser; never by the AI.
+    raw_records: list[dict[str, Any]] = Field(default_factory=list)
     #: Rows the mapping could not read. Never silently discarded: these are
     #: surfaced as a validation error and as a requirement contradiction.
     skipped: list[SkippedRow] = Field(default_factory=list)
@@ -168,6 +173,20 @@ class NormalizedDataset(BaseModel):
     @property
     def field_names(self) -> list[str]:
         return [f.field for f in self.fields]
+
+    @property
+    def raw_by_source_row(self) -> dict[int, dict[str, Any]]:
+        """Raw source cells per source row, for integrity verification."""
+        return {int(row["source_row"]): row for row in self.raw_records
+                if row.get("source_row") is not None}
+
+    @property
+    def scales(self) -> dict[str, float]:
+        return {f.field: f.scale for f in self.fields}
+
+    @property
+    def kinds(self) -> dict[str, str]:
+        return {f.field: f.kind for f in self.fields}
 
     @property
     def skipped_rows(self) -> list[int]:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from domain.tables import resolved_column_widths, resolved_row_height
 from domain.models import (
     COLUMNAR_OPERATIONS,
     DATA_DRIVEN_OPERATIONS,
@@ -66,7 +67,8 @@ def _numbers(value: Any):
 _POINT_FIELDS = ("start", "end", "center", "position", "corner1", "corner2", "dim_line")
 
 
-def _plan_extent(plan, datasets: dict) -> tuple[float, float, float, float] | None:
+def _plan_extent(plan, datasets: dict, standards: dict | None = None
+                 ) -> tuple[float, float, float, float] | None:
     """Approximate bounding box of everything the plan draws.
 
     Explicit coordinates are read directly; data-driven operations contribute
@@ -95,23 +97,38 @@ def _plan_extent(plan, datasets: dict) -> tuple[float, float, float, float] | No
             rows = len(dataset.records) if dataset else 0
             if op.max_rows:
                 rows = min(rows, op.max_rows)
-            width = sum(column.width for column in op.columns)
-            height = rows * op.row_height + (op.header_height or op.row_height)
+            width = sum(resolved_column_widths(
+                op, dataset.records[:op.max_rows] if dataset else []))
+            row_height = resolved_row_height(op, standards)
+            height = rows * row_height + (op.header_height or row_height)
             xs.extend([op.origin[0], op.origin[0] + width])
             ys.extend([op.origin[1], op.origin[1] + height])
             continue
 
         if op.type in DATA_DRIVEN_OPERATIONS:
             dataset = datasets.get(op.dataset)
-            x_field = getattr(op, "x_field", None)
-            y_field = getattr(op, "y_field", None)
-            if dataset is None or not x_field or not y_field:
+            if dataset is None:
                 continue
-            for record in dataset.records:
-                x, y = record.get(x_field), record.get(y_field)
-                if isinstance(x, (int, float)) and isinstance(y, (int, float)):
-                    xs.append(float(x))
-                    ys.append(float(y))
+            if op.type == "draw_lines_from_data":
+                for record in dataset.records:
+                    for number in (1, 2):
+                        x_field = getattr(op, f"x{number}_field")
+                        y_field = getattr(op, f"y{number}_field")
+                        x = record.get(x_field) if x_field else getattr(op, f"x{number}")
+                        y = record.get(y_field) if y_field else getattr(op, f"y{number}")
+                        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                            xs.append(float(x))
+                            ys.append(float(y))
+                continue
+            pairs = [(getattr(op, "x_field", None), getattr(op, "y_field", None))]
+            for x_field, y_field in pairs:
+                if not x_field or not y_field:
+                    continue
+                for record in dataset.records:
+                    x, y = record.get(x_field), record.get(y_field)
+                    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                        xs.append(float(x))
+                        ys.append(float(y))
 
     if not xs or not ys:
         return None
@@ -217,7 +234,8 @@ def validate_plan(
             continue
         available = set(dataset.field_names)
         for attr in ("x_field", "y_field", "width_field", "height_field", "radius_field",
-                     "diameter_field", "text_field"):
+                     "diameter_field", "text_field",
+                     "x1_field", "y1_field", "x2_field", "y2_field"):
             field = getattr(op, attr, None)
             if field and field not in available:
                 issues.append(
@@ -282,8 +300,10 @@ def validate_plan(
                     )
                 )
             rows = len(dataset.records[:op.max_rows])
-            far_x = op.origin[0] + sum(column.width for column in op.columns)
-            far_y = op.origin[1] + rows * op.row_height + (op.header_height or op.row_height)
+            far_x = op.origin[0] + sum(
+                resolved_column_widths(op, dataset.records[:op.max_rows]))
+            row_height = resolved_row_height(op, standards)
+            far_y = op.origin[1] + rows * row_height + (op.header_height or row_height)
             if max(abs(far_x), abs(far_y)) > MAX_COORDINATE_MM:
                 issues.append(_issue(
                     "error", "TABLE_OUT_OF_RANGE", "Table extent exceeds drawing bounds.",
@@ -299,6 +319,38 @@ def validate_plan(
             issues.append(
                 _issue("warning", "DATASET_EMPTY", f"dataset {name!r} has no records", op.id)
             )
+
+        # The payload check below only sees numbers the AI wrote. A coordinate
+        # read from the client's file never appears there, so a source sheet in
+        # metres, or one carrying a stray value, used to reach AutoCAD
+        # unchallenged however far outside the drawing it fell.
+        for attr in ("x_field", "y_field", "width_field", "height_field",
+                     "radius_field", "diameter_field",
+                     "x1_field", "y1_field", "x2_field", "y2_field"):
+            field = getattr(op, attr, None)
+            if not field or field not in available:
+                continue
+            for record in dataset.records:
+                value = record.get(field)
+                if not isinstance(value, (int, float)) or isinstance(value, bool):
+                    continue
+                if not math.isfinite(value):
+                    issues.append(_issue(
+                        "error", "NON_FINITE_VALUE",
+                        f"dataset {name!r} source row {record.get('source_row')}: "
+                        f"{attr}={field!r} is not a finite number",
+                        op.id, operation_type=op.type, parameter=attr, dataset=name,
+                    ))
+                elif abs(float(value)) > MAX_COORDINATE_MM:
+                    issues.append(_issue(
+                        "error", "COORDINATE_OUT_OF_RANGE",
+                        f"dataset {name!r} source row {record.get('source_row')}: "
+                        f"{attr}={field!r} is {value:g}, beyond "
+                        f"{MAX_COORDINATE_MM:,.0f} {plan.units} -- check the units of "
+                        "the source data, or set a field scale when normalizing it",
+                        op.id, operation_type=op.type, parameter=attr, dataset=name,
+                    ))
+                    break
 
     # --- numeric sanity ----------------------------------------------------- #
     for op in plan.operations:
@@ -351,7 +403,7 @@ def validate_plan(
 
     # Absolute limits say nothing about legibility: 150 mm text is right on a
     # 30 m building and absurd on a 240 mm plate. Check the proportion too.
-    extent = _plan_extent(plan, datasets)
+    extent = _plan_extent(plan, datasets, standards)
     if extent:
         diagonal = math.hypot(extent[2] - extent[0], extent[3] - extent[1])
         if diagonal > 0:

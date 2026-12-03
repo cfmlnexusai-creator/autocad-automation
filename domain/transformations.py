@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import math
 import operator
+import re
 from collections import Counter
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from domain.models import FieldMapping, NormalizedDataset
+from infrastructure.files.base import as_number
 
 
 class Transform(BaseModel):
@@ -43,6 +45,27 @@ class Calculate(Transform):
     presentation: bool = True
 
 
+class Cast(Transform):
+    """Re-read a field as a number or as text.
+
+    A key/value metadata sheet has one mixed column: ``plate.width`` is 240 and
+    ``part_number`` is "MP-07". It can only be normalised as text, so once a
+    filter has narrowed it to the numeric keys there was no way to use the
+    value as a dimension -- ``calculate`` answered "Field 'value' must be
+    numeric" however many times it was asked. This closes that gap without
+    letting anything be guessed: a value that cannot be read as a number is an
+    error naming the row, never a default.
+    """
+
+    type: Literal["cast"]
+    field: str
+    to: Literal["number", "text"]
+    output: str | None = Field(
+        default=None,
+        description="New field name. Omit to re-read the field in place.",
+    )
+
+
 class Grid(Transform):
     type: Literal["grid"]
     x_output: str
@@ -54,8 +77,12 @@ class Grid(Transform):
     y_step: FiniteFloat
 
 
-Transformation = Annotated[Fields | Filter | Index | Calculate | Grid,
+Transformation = Annotated[Fields | Filter | Index | Calculate | Cast | Grid,
                            Field(discriminator="type")]
+#: A value whose leading zero carries meaning: "04", "007". Reading it as a
+#: number would silently change it, so a cast to number refuses it.
+_ZERO_PADDED = re.compile(r"^-?0\d")
+
 _COMPARE = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt,
             "le": operator.le, "gt": operator.gt, "ge": operator.ge}
 _ARITHMETIC = {"add": operator.add, "subtract": operator.sub,
@@ -77,7 +104,7 @@ def transform_dataset(source: NormalizedDataset, name: str,
 
     for step in steps:
         referenced = step.fields if isinstance(step, Fields) else (
-            [step.field] if isinstance(step, (Filter, Calculate)) else []
+            [step.field] if isinstance(step, (Filter, Calculate, Cast)) else []
         )
         unknown = set(referenced) - fields.keys()
         if unknown:
@@ -121,6 +148,45 @@ def transform_dataset(source: NormalizedDataset, name: str,
                 y_index, x_index = divmod(index, step.columns)
                 row[step.x_output] = step.x_origin + x_index * step.x_step
                 row[step.y_output] = step.y_origin + y_index * step.y_step
+        elif isinstance(step, Cast):
+            target = step.output or step.field
+            if step.to == "number" and fields[step.field].role == "identifier":
+                # "04" is a bar mark, not the number four. An identifier read as
+                # a number loses the leading zero that distinguishes it, and the
+                # whole point of source-value preservation is that it does not.
+                raise ValueError(
+                    f"Field {step.field!r} is an identifier, so it must not be cast to a "
+                    "number: that would drop leading zeros and change the value. Cast a "
+                    "dimension or quantity instead, or map the field as a number at "
+                    "normalization time if it really is one."
+                )
+            if step.output:
+                add_field(step.output, step.to == "number")
+            for row in records:
+                value = row.get(step.field)
+                if step.to == "number":
+                    text = "" if value is None else str(value).strip()
+                    if _ZERO_PADDED.match(text):
+                        raise ValueError(
+                            f"Source row {row['source_row']}: {step.field!r} is {value!r}, "
+                            "which is zero-padded. Reading it as a number would drop the "
+                            "leading zero and change the value, so it is refused. Keep it "
+                            "as text, or cast a different field."
+                        )
+                    number = as_number(value)
+                    if number is None:
+                        raise ValueError(
+                            f"Source row {row['source_row']}: {step.field!r} is "
+                            f"{value!r}, which cannot be read as a number. Filter the "
+                            "non-numeric rows out before casting."
+                        )
+                    row[target] = number
+                else:
+                    row[target] = "" if value is None else str(value)
+            fields[target] = fields[target].model_copy(update={"kind": step.to})
+            if step.to == "text":
+                presentation.discard(target)
+
         elif isinstance(step, Calculate):
             if fields[step.field].kind != "number":
                 raise ValueError(f"Field {step.field!r} must be numeric.")
@@ -147,9 +213,15 @@ def transform_dataset(source: NormalizedDataset, name: str,
             repeated = sorted(value for value, count in counts.items() if count > 1)
             if repeated:
                 duplicates[field.field] = repeated[:20]
+    # Raw source cells follow the records they belong to, so a filtered or
+    # reordered dataset can still be checked against the original file.
+    raw_by_row = {row["source_row"]: row for row in source.raw_records}
+    raw_records = [raw_by_row[row["source_row"]] for row in records
+                   if row["source_row"] in raw_by_row]
     result = source.model_dump()
     result.update(
         name=name, fields=list(fields.values()), records=records,
+        raw_records=raw_records,
         duplicate_identifiers=duplicates,
         conversions={key: value for key, value in source.conversions.items() if key in fields},
         excluded_source_rows=sorted(set(source.excluded_source_rows) | omitted),

@@ -16,6 +16,13 @@ from infrastructure.logging.setup import get_logger
 log = get_logger("files.normalizer")
 
 
+def _jsonable(value: Any) -> Any:
+    """Keep a raw cell exactly as read, in a form that survives round-tripping."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
 def normalize(
     *,
     name: str,
@@ -51,6 +58,7 @@ def normalize(
 
     start = first_data_row or (header_row + 1)
     records: list[dict[str, Any]] = []
+    raw_records: list[dict[str, Any]] = []
     skipped: list[SkippedRow] = []
     excluded: list[int] = []
 
@@ -62,9 +70,13 @@ def normalize(
             continue
 
         record: dict[str, Any] = {"source_row": offset}
+        # The untouched source cells behind this record. Verification compares
+        # what was drawn against these, not against the normalised values.
+        raw_record: dict[str, Any] = {"source_row": offset}
         problem: SkippedRow | None = None
         for field, index in indices.items():
             raw = row[index] if index < len(row) else None
+            raw_record[field] = _jsonable(raw)
             if field in nullable and is_blank(raw):
                 record[field] = None
                 continue
@@ -91,6 +103,7 @@ def normalize(
 
         if problem is None:
             records.append(record)
+            raw_records.append(raw_record)
         else:
             skipped.append(problem)
 
@@ -132,6 +145,7 @@ def normalize(
         units=units,
         fields=fields,
         records=records,
+        raw_records=raw_records,
         skipped=skipped[:200],
         duplicate_identifiers=duplicates,
         conversions=conversions,

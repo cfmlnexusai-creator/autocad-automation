@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from domain.exceptions import PlanExpansionError
 from domain.geometry import rectangle_from_corners, rectangle_vertices
-from domain.tables import build_table_layout
+from domain.tables import layout_for_table
 from domain.models import (
     DrawingPlan,
     ExecutionProgram,
@@ -37,7 +37,8 @@ def _num(record: dict, field: str, dataset_name: str, row: int) -> float:
 
 
 def expand_plan(
-    plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None
+    plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None,
+    standards: dict | None = None,
 ) -> ExecutionProgram:
     datasets = datasets or {}
     primitives: list[PrimitiveOp] = []
@@ -138,6 +139,14 @@ def expand_plan(
                             "width": op.width_field, "height": op.height_field,
                         },
                         "values": {"x": x, "y": y, "width": w, "height": h},
+                        #: The numbers as read from the dataset, before any
+                        #: arithmetic. Verification compares these with the
+                        #: source cells, so "Python read the client's number"
+                        #: is checkable separately from "Python placed it".
+                        "source_values": {
+                            op.x_field: x, op.y_field: y,
+                            op.width_field: w, op.height_field: h,
+                        },
                         "method": f"rectangle_vertices(anchor={op.anchor})",
                     },
                 )
@@ -171,11 +180,51 @@ def expand_plan(
                             "radius": op.radius_field, "diameter": op.diameter_field,
                         },
                         "values": {"x": x, "y": y, "radius": radius},
+                        "source_values": {
+                            op.x_field: x, op.y_field: y,
+                            **({op.radius_field: radius} if op.radius_field else {}),
+                            **({op.diameter_field: radius * 2.0} if op.diameter_field else {}),
+                        },
                         "method": (
                             "radius_field" if op.radius_field
                             else "diameter_field/2" if op.diameter_field
                             else "constant_radius"
                         ),
+                    },
+                )
+
+        elif kind == "draw_lines_from_data":
+            dataset = dataset_for(op.dataset, op.id)
+            axes = ("x1", "y1", "x2", "y2")
+            fields = {axis: name for axis in axes
+                      if (name := getattr(op, f"{axis}_field")) is not None}
+            constants = {axis: getattr(op, axis) for axis in axes if axis not in fields}
+            for record in dataset.records:
+                row = int(record.get("source_row", 0))
+                values = {**constants, **{
+                    axis: _num(record, name, op.dataset, row)
+                    for axis, name in fields.items()
+                }}
+                x1, y1, x2, y2 = (values[axis] for axis in axes)
+                if (x1, y1) == (x2, y2):
+                    raise PlanExpansionError(
+                        f"dataset {op.dataset!r} row {row}: line start and end are the "
+                        f"same point ({x1}, {y1})",
+                        details={"dataset": op.dataset, "row": row},
+                    )
+                emit(
+                    op.id, "draw_line", op.layer,
+                    {"start": [x1, y1], "end": [x2, y2]}, row,
+                    derivation={
+                        "dataset": op.dataset,
+                        "source_file": dataset.source_file,
+                        "sheet": dataset.sheet,
+                        "source_row": row,
+                        "fields": fields,
+                        "values": values,
+                        "source_values": {name: values[axis] for axis, name in fields.items()},
+                        "method": ("record fields and constant ordinates" if constants
+                                   else "endpoints read from the record"),
                     },
                 )
 
@@ -202,6 +251,9 @@ def expand_plan(
                         "source_row": row,
                         "fields": {"x": op.x_field, "y": op.y_field, "text": op.text_field},
                         "values": {"x": x, "y": y, "text": str(text)},
+                        "source_values": {
+                            op.x_field: x - op.dx, op.y_field: y - op.dy,
+                        },
                         "method": f"position + offset(dx={op.dx:g}, dy={op.dy:g})",
                     },
                 )
@@ -213,21 +265,7 @@ def expand_plan(
             title_layer = op.layer_title or text_layer
 
             try:
-                layout = build_table_layout(
-                    origin=(op.origin[0], op.origin[1]),
-                    columns=[c.model_dump() for c in op.columns],
-                    records=records,
-                    row_height=op.row_height,
-                    header_height=op.header_height or op.row_height,
-                    text_height=op.text_height,
-                    cell_padding=op.cell_padding,
-                    show_row_separators=op.show_row_separators,
-                    show_column_separators=op.show_column_separators,
-                    show_outer_border=op.show_outer_border,
-                    title=op.title,
-                    subtitle=op.subtitle,
-                    title_height=op.title_height,
-                )
+                layout = layout_for_table(op, records, standards)
             except ValueError as exc:
                 raise PlanExpansionError(
                     f"operation {op.id}: {exc}", details={"operation": op.id}

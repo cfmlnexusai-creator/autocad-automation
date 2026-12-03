@@ -13,9 +13,11 @@ semantic review and is never silently treated as proven.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from domain.models.operations import SINGLE_PRIMITIVE_OPERATIONS
 
 RequirementKind = Literal[
     "geometry",
@@ -27,10 +29,70 @@ RequirementKind = Literal[
     "other",
 ]
 
-#: How a requirement's satisfaction was established.
-VerificationMethod = Literal["deterministic", "ai_assisted", "manual"]
+#: How a requirement's satisfaction was established. ``capability_invariant``
+#: means the engine proved it from source provenance rather than from a count.
+VerificationMethod = Literal[
+    "deterministic", "capability_invariant", "ai_assisted", "manual"
+]
+
+#: Invariants a data-driven operation guarantees and the engine verifies for
+#: itself. Declaring one is optional: Python recognises the common phrasings
+#: and resolves the invariant deterministically when the planner omits it.
+InvariantName = Literal[
+    "source_value_preservation",
+    "source_order_preserved",
+    "record_coverage",
+    "no_duplicate_records",
+    "no_fabricated_values",
+    "text_fits_cell",
+]
 
 CoverageMode = Literal["every_record", "distinct_values", "at_least_one"]
+
+
+#: The bare nouns that name a primitive kind. A drawing vocabulary word maps to
+#: exactly one primitive, so translating it changes nothing about what is
+#: counted.
+_PRIMITIVE_NOUNS = {
+    "rectangle": "draw_rectangle",
+    "circle": "draw_circle",
+    "line": "draw_line",
+    "polyline": "draw_polyline",
+    "arc": "draw_arc",
+    "text": "add_text",
+    "dimension": "add_dimension",
+    "layer": "create_layer",
+}
+
+
+def _build_synonyms() -> dict[str, str]:
+    """Spellings that unambiguously name one primitive kind.
+
+    The planner reaches for the operation type it used
+    (``draw_rectangles_from_data``) or the bare noun (``rectangle``). Each names
+    exactly one primitive, so each is translated rather than rejected -- three
+    rounds of "unsupported primitive filters ['rectangle']" taught the model
+    nothing, because the message never said what was supported.
+
+    The operation half of this table is derived from
+    ``SINGLE_PRIMITIVE_OPERATIONS``, so an operation that expands into several
+    primitive kinds can never become an alias for one of them. Aliasing
+    ``draw_table_from_data`` to ``add_text`` would count a table's cells and
+    silently ignore every missing border; it is therefore not in the table, and
+    cannot be added by accident.
+    """
+    synonyms: dict[str, str] = {}
+    for noun, kind in _PRIMITIVE_NOUNS.items():
+        synonyms[noun] = kind
+        synonyms[noun + "s"] = kind
+    for operation, kind in SINGLE_PRIMITIVE_OPERATIONS.items():
+        # An operation whose own name is already the primitive kind adds nothing.
+        if operation != kind:
+            synonyms[operation] = kind
+    return synonyms
+
+
+PRIMITIVE_KIND_SYNONYMS = _build_synonyms()
 
 
 class CoverageSpec(BaseModel):
@@ -56,12 +118,31 @@ class CoverageSpec(BaseModel):
     entity_kinds: list[str] | None = Field(
         default=None,
         description=(
-            "Primitive kinds that count toward this requirement, e.g. "
-            '["draw_line"]. Set it whenever several operation types serve one '
+            "Primitive kinds that count toward this requirement. One of "
+            "draw_line, draw_polyline, draw_rectangle, draw_circle, draw_arc, "
+            "add_text, add_dimension -- the expanded primitive, not the "
+            'operation type. Set it whenever several operation types serve one '
             "requirement -- without it, five grid bubbles can disguise a missing "
             "grid line."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _canonical_entity_kinds(cls, data: Any) -> Any:
+        """Translate an operation type or a bare noun into its primitive kind.
+
+        ``draw_rectangles_from_data`` and ``rectangle`` each name exactly one
+        primitive kind, so the meaning is unambiguous and nothing is guessed.
+        An unrecognised value is left alone and reported with the valid list.
+        """
+        if isinstance(data, dict) and isinstance(data.get("entity_kinds"), list):
+            data = dict(data)
+            data["entity_kinds"] = [
+                PRIMITIVE_KIND_SYNONYMS.get(str(kind).strip().lower(), kind)
+                for kind in data["entity_kinds"]
+            ]
+        return data
 
 
 class TableRequirement(BaseModel):
@@ -80,6 +161,7 @@ class TableRequirement(BaseModel):
     row_height: float | None = Field(default=None, gt=0)
     text_height: float | None = Field(default=None, gt=0)
     full_grid: bool = False
+    source_record_count: int | None = Field(default=None, ge=0)
 
 
 class Requirement(BaseModel):
@@ -88,19 +170,51 @@ class Requirement(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(pattern=r"^R[0-9]{1,3}$", description="R1, R2, R3 ...")
-    text: str = Field(min_length=3, max_length=300)
+    text: str = Field(min_length=3, max_length=300,
+                      description="Concise acceptance criterion, not the complete user prompt.")
     kind: RequirementKind = "other"
     origin: Literal["prompt", "input_file", "standard"] = "prompt"
     mandatory: bool = True
     table: TableRequirement | None = None
+    invariant: InvariantName | None = Field(
+        default=None,
+        description=(
+            "Set this when the requirement asserts a property of the drawing "
+            "process rather than countable content -- for example preserving "
+            "source values exactly. Python verifies it against the source file "
+            "itself, so no operation needs to claim it in satisfies. Leave it "
+            "null if unsure: the engine recognises the usual phrasings anyway."
+        ),
+    )
     coverage: CoverageSpec | None = Field(
         default=None,
         description=(
             "Add this whenever the requirement is countable against a dataset. "
             "It turns 'draw every column' and 'a grid line per axis' from a claim "
-            "into an arithmetic check."
+            "into an arithmetic check. Leave it null when the requirement already "
+            "carries a table rule."
         ),
     )
+
+    @model_validator(mode="after")
+    def _drop_redundant_coverage(self) -> "Requirement":
+        """Remove a coverage rule a table rule already proves.
+
+        A table requirement often arrives with ``every_record`` coverage on the
+        same dataset as well. That says nothing the table rule does not say
+        more precisely -- the table check compares every cell against its
+        source record -- so it is dropped rather than rejected. Two submissions
+        of the same plan were lost to "use the table rule alone", a message
+        that never said which field to change.
+
+        Coverage naming a *different* dataset is a genuine disagreement and is
+        kept, so the submission check can report it.
+        """
+        if self.table is not None and self.coverage is not None:
+            if (self.coverage.dataset == self.table.dataset
+                    and self.coverage.mode == "every_record"):
+                object.__setattr__(self, "coverage", None)
+        return self
 
 
 class RequirementCoverage(BaseModel):
@@ -119,6 +233,8 @@ class RequirementCoverage(BaseModel):
     actual: int | None = None
     evidence: list[str] = Field(default_factory=list)
     note: str | None = None
+    #: The capability invariant that settled this requirement, if any.
+    invariant: str | None = None
 
 
 class RequirementReport(BaseModel):
@@ -140,6 +256,9 @@ class RequirementReport(BaseModel):
     #: holds the right values in the right places, so tables are checked
     #: against their source records directly.
     table_integrity: list[dict] = Field(default_factory=list)
+    #: Capability invariants verified from source provenance: operation type,
+    #: dataset, source record, source field, expected and actual value.
+    invariants: list[dict] = Field(default_factory=list)
 
     @property
     def satisfied(self) -> list[RequirementCoverage]:
@@ -159,6 +278,14 @@ class RequirementReport(BaseModel):
             out[item.status] += 1
         return out
 
+    def signature(self) -> frozenset:
+        return frozenset((item.requirement_id, item.status, item.note)
+                         for item in self.coverage if item.mandatory and item.status != "satisfied")
+
+    def progress(self) -> tuple[int, int, int]:
+        return (sum(item.mandatory for item in self.satisfied), -len(self.contradictions),
+                -sum(item.mandatory for item in self.gaps))
+
     def as_feedback(self) -> str:
         """Rendered for the AI when a plan has to be completed."""
         lines = []
@@ -171,9 +298,18 @@ class RequirementReport(BaseModel):
             detail = ""
             if item.expected is not None:
                 detail = f" (expected {item.expected}, found {item.actual})"
-            lines.append(f"- {item.requirement_id} [{item.status}]{detail}: {item.text}")
+            label = item.status
+            if item.invariant:
+                # Say plainly that this verdict came from the source file, so a
+                # revision does not try to fix it by editing metadata.
+                label = f"{item.status}, capability invariant {item.invariant}"
+            lines.append(f"- {item.requirement_id} [{label}]{detail}: {item.text}")
             if item.note:
                 lines.append(f"    {item.note}")
+            for line in item.evidence[:3]:
+                lines.append(f"    evidence: {line}")
+            if item.operation_ids:
+                lines.append(f"    Claiming operations: {item.operation_ids}")
         for problem in self.contradictions:
             lines.append(f"- contradiction: {problem}")
         return "\n".join(lines)

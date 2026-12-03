@@ -66,7 +66,7 @@ class ExecutionService:
     ) -> ExecutionProgram:
         if datasets is None:
             datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
-        program = expand_plan(plan, datasets)
+        program = expand_plan(plan, datasets, self.settings.standards())
         path = self.settings.job_dir(plan.job_id) / PROGRAM_FILENAME
         path.write_text(program.model_dump_json(indent=2), encoding="utf-8")
         log.info(
@@ -78,14 +78,15 @@ class ExecutionService:
     def check_requirements(
         self, plan: DrawingPlan, program: ExecutionProgram | None = None,
         datasets: dict[str, NormalizedDataset] | None = None,
+        *, persist: bool = True,
     ) -> RequirementReport:
         """Deterministic requirement completeness, saved to the job directory."""
         if datasets is None:
             datasets = self.datasets.load_all(plan.job_id, plan.datasets or None)
-        program = program or expand_plan(plan, datasets)
-        report = verify_requirements(plan, program, datasets)
+        program = program or expand_plan(plan, datasets, self.settings.standards())
+        report = verify_requirements(plan, program, datasets, self.settings.standards())
         path = self.settings.job_dir(plan.job_id) / REQUIREMENTS_FILENAME
-        if report.unverifiable and path.is_file():
+        if persist and report.unverifiable and path.is_file():
             try:
                 previous = RequirementReport.model_validate_json(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -98,7 +99,8 @@ class ExecutionService:
                     for item in previous.coverage if item.method == "ai_assisted"
                 })
                 report.semantic_context = previous.semantic_context
-        path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        if persist:
+            path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
         counts = report.counts()
         log.info(
             "requirements %s: %d satisfied, %d partial, %d missing, %d unverifiable",
@@ -167,7 +169,7 @@ class ExecutionService:
         t_req = time.perf_counter()
         requirements = self.check_requirements(plan, program, datasets)
         timings["requirement_verification"] = int((time.perf_counter() - t_req) * 1000)
-        if not dry_run and not requirements.passed:
+        if not requirements.passed:
             raise DrawingValidationError(
                 "Mandatory drawing requirements remain unresolved; nothing was drawn.",
                 details={"job_id": plan.job_id, "problems": requirements.as_feedback()},

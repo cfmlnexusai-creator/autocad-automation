@@ -33,6 +33,8 @@
                     (strcat "{\"position\":" (ai:jpt (cdr (assoc 11 ed)))
                             ",\"text\":" (ai:q (cdr (assoc 1 ed)))
                             ",\"height\":" (ai:num (cdr (assoc 40 ed)))
+                            ",\"horizontal_justification\":" (ai:num (if (assoc 72 ed) (cdr (assoc 72 ed)) 0))
+                            ",\"vertical_justification\":" (ai:num (cdr (assoc 73 ed)))
                             ",\"width_factor\":" (ai:num (cdr (assoc 41 ed)))
                             ",\"bounds_min\":" (ai:jpt (vlax-safearray->list lo))
                             ",\"bounds_max\":" (ai:jpt (vlax-safearray->list hi))

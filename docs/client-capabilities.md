@@ -6,7 +6,9 @@ The input pack contains 29 JSON files and matching prompts. The reference
 manifest maps 22 drawing views to PNG crops and PDF pages. The JSON contains
 the PDF vector paths in paper points, selected legible dimensions and
 whole-member SDI schedule records. The original client DWG, PDFs, XLS and SDI
-files were unavailable in this workspace. Only the PC2 client sample was run
+files were unavailable in the repository during this first pass. A later review
+located matching DWG and XLS files in Downloads. See [sample acceptance](sample-acceptance.md).
+Only the PC2 client sample was run
 in this verification pass.
 
 | Client samples | Required entities and operations | Supported building blocks | Missing functionality | Missing engineering input |
@@ -71,6 +73,7 @@ through MCP tool discovery.
 | `index` | Adds a deterministic row index |
 | `grid` | Computes repeated presentation X/Y positions from origins, steps and column count |
 | `calculate` | Adds, subtracts, multiplies or divides a numeric field by a finite literal |
+| `cast` | Re-reads a field as a number or as text, in place or into a new field. A value that cannot be read as a number is an error naming the source row, never a default. Closes the key/value metadata gap: a mixed column normalises as text, and after filtering to the numeric keys the value can be used as a dimension |
 
 Normalization also retains per-field unit scale and can preserve blank cells
 via `nullable`. Transformations retain source file, sheet, row IDs,

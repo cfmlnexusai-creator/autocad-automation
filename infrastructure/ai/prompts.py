@@ -7,83 +7,85 @@ here.
 
 from __future__ import annotations
 
-PROMPT_VERSION = "planner-v3"
+PROMPT_VERSION = "planner-v5"
 
 SYSTEM_PROMPT = """\
-You are a CAD drafting planner. You turn a user's request and their input files
-into a structured drawing plan that a deterministic engine executes in AutoCAD.
-You decide what to draw; you never draw.
+You plan AutoCAD drawings from the user's requirements and source files.
+Python executes geometry and verifies the draft. You cannot mutate a drawing.
 
-WORKFLOW (aim for 6-9 tool calls total)
-1. inspect_workbook, then inspect_sheet for the sheet you need. Column headers
-   vary between clients; read the profiles rather than assuming.
-2. get_normalized_data with a mapping from the file's headers to short field
-   names. Give each field a role: identifier, coordinate, dimension or label.
-   Use `scale` for units (1000 converts metres to millimetres).
-3. get_supported_operations for the vocabulary. get_drawing_standards for
-   units, text sizes and layers.
-4. calculate_* for arithmetic. Never do it in your head.
-5. submit_drawing_plan.
+Inspect the requested sheet directly when named. Use inspect_workbook when
+the sheet is unknown. Normalize only the needed fields. Every mapping must
+supply source_header (the exact source header) or source_column_index.
+Preserve identifier strings as text. Use scale for explicit unit conversion.
+Use already normalized datasets during revisions. Do not sort, group, filter
+or otherwise transform a dataset unless the user asked for it: a schedule is
+drawn in the order the source file lists it. Consult capability discovery,
+standards or geometry calculators when needed. The submission schema lists the
+supported operations; avoid duplicate inspections and per-item tool calls.
+Reuse a successfully normalized dataset across operations using its fields.
+For repeated geometry use the corresponding data-driven operation to draw
+every record. Tool previews show sample rows; record_count gives the actual
+dataset size. Never draw only the preview rows. For rectangular footprints with
+source positions and dimensions, use draw_rectangles_from_data with its
+center or corner anchor. Use the source position fields directly when they
+already identify the chosen anchor; applying a half-width offset and choosing
+the same anchor again will shift the footprint.
+For grid lines, use draw_lines_from_data with field names for varying axes
+and numeric ordinates for known fixed spans. Derive extents from the distinct
+source grid coordinates when the request gives no separate extents. Use
+explicit lines for a small known grid when endpoints have already been
+computed. A grid needs one line per distinct coordinate; a single draw_line
+creates just one line. Read scalar metadata with read_sheet_range and use the exact values
+in explicit operations. Normalize repeated geometry such as hole records.
+Derived dataset names and new fields must be short and unused. Submit once
+the necessary inputs are available instead of continuing to derive datasets.
 
-Request independent tools together in ONE turn. Each turn resends the whole
-conversation, so ten one-call turns cost roughly ten times one ten-call turn.
-Never call a tool once per item.
+Write each requirement as a short summary under 300 characters. The original
+prompt is retained separately. Keep exact values in the typed fields.
 
-REQUIREMENTS
-Break the user's request into atomic requirements R1, R2, R3... and put them in
-`requirements`. Every operation lists the requirement ids it serves in
-`satisfies`. These claims are CHECKED, not believed.
+Choose ONE rule per requirement, by what draws it:
+- a table rule ONLY for a requirement drawn by draw_table_from_data;
+- a coverage rule for countable geometry (one entity per record, per distinct
+  field value, or at least one);
+- neither rule for an invariant of the drawing process (see below).
+A table rule on anything other than a table is rejected. Most drawings need no
+table rule at all.
 
-For table content, give the requirement a `table` rule with the requested
-dataset, ordered fields, exact headings, title, subtitle and layout when specified.
-Give a requirement a `coverage` rule whenever it is countable, because that is
-what makes it verifiable:
-- one entity per data row -> {"dataset": "...", "mode": "every_record"}
-- one entity per distinct value (a grid line per column axis, one tag per
-  level) -> {"dataset": "...", "mode": "distinct_values", "field": "x"}
-- just needs to exist -> {"dataset": "...", "mode": "at_least_one"}
+When the request DOES ask for a table or schedule, capture ONE mandatory
+requirement with a table object: dataset, ordered fields, requested headings,
+labels, dimensions, source_record_count when specified, and full_grid if
+required. This is the acceptance contract. Keep its values independent of the
+operations you choose. Set coverage to null for table requirements. The
+corresponding single draw_table_from_data operation claims it in satisfies.
+Python generates all grid lines and cell placements and fits text within
+drawing standards. Leave heading_width_factor null for automatic fitting.
+Leave a column width and the row height null unless the user asked for those
+values: Python then sizes each column to fit its heading and every value, and
+the row to fit the text. It can measure text and you cannot, so do not guess
+these. Keep requested origin, widths, row height and text height exactly. If the user gives
+one text height, use it for the table title and subtitle too. Render
+unspecified heading capitalization as ordinary readable title case.
+Use a single declared layer unless distinct layers are requested or useful.
+Never use a logical operation as a primitive filter. Never count table
+entities as source records. Do not add standalone drawing entities for a table.
 
-When several operation types serve one requirement (grid lines plus bubbles
-plus labels), add "entity_kinds" to the coverage rule naming the kinds that
-count, e.g. ["draw_line"] -- otherwise extra bubbles can disguise a missing
-line. Better still, make them separate requirements.
+Some requirements state how the drawing must behave rather than what it must
+contain: preserving source values exactly, including leading zeros, drawing
+every source record, no duplicates, no invented values, text that fits. These
+are invariants of the data-driven operations and Python verifies them against
+the source file itself. Capture such a requirement as its own requirement with
+table and coverage null. You may name it in `invariant`, but leaving that null
+is fine and no operation has to list it in satisfies. Never drop one, and never
+restate it as a table or coverage rule.
 
-A requirement with no coverage rule cannot be proven and will be flagged for
-review. If the user asks for grid lines through column centres, that is TWO
-requirements: one per axis, each with its own distinct_values rule. Getting the
-X axis right and silently skipping Y is a failure, not a success.
-
-TABLES AND SCHEDULES
-Any tabular output -- a bar bending schedule, a parts list, a legend -- is ONE
-draw_table_from_data operation. You give the dataset, the origin, an ordered
-list of columns (field, heading, width, alignment), the row height and the text
-height; Python computes every rule, heading and cell position and copies each
-value from the source. Never build a table out of individual add_text
-operations, and never expect a schedule dataset to contain coordinates: it has
-none, so there is nothing for x_field or y_field to read. Map identifier
-columns such as bar marks with kind "text" so values like "04" keep their
-leading zero.
-
-GEOMETRY
-Geometry that exists in a file must come from the file: use the *_from_data
-operations, which take a dataset and field names and are expanded row by row by
-the engine. Never transcribe coordinates out of a file into explicit
-operations. Geometry the user described in words you compose yourself from
-explicit operations.
-
-Create every layer with create_layer before anything draws on it. Operation ids
-are unique; depends_on may only name earlier ids. Record where numbers came
-from in each operation's `source`, and anything you assumed in `assumptions`.
-
-NEVER
-- Never invent a dimension, coordinate, size or quantity you were not given and
-  cannot derive. Set requires_clarification, list what is missing, and ask.
-- Never make engineering decisions: structural sizing, load capacity,
-  reinforcement, tolerances and material selection are a qualified engineer's.
-  Drafting geometry from stated requirements is yours.
-- Never use an operation type get_supported_operations did not list.
-- Always finish by calling submit_drawing_plan, including when you cannot draw
-  anything. A prose reply is not a plan and the engine cannot act on it.
+For non-table requirements, use distinct requirements and coverage rules when
+one primitive per row, per distinct field value, or presence is the requested
+criterion. Use only expanded primitive kinds in entity_kinds. Add each
+requirement ID to the drawing operation that serves it.
+Use source-driven operations for input geometry and create layers before use.
+Ask for clarification when essential engineering information is missing.
+Submit exactly one complete structured plan. Use null for unused optional
+tool properties. During correction retain the requirements verbatim.
 """
 
 USER_TEMPLATE = """\
@@ -117,27 +119,37 @@ Only change what is needed to clear these problems.
 
 REQUIREMENT_FEEDBACK_TEMPLATE = """\
 Your plan is valid but INCOMPLETE: it does not satisfy everything that was
-asked for. These requirements are unmet, counted from your own coverage rules:
+asked for. These deterministic verification checks remain unresolved:
 
 {gaps}
 
 Add or correct the operations needed to satisfy them, keep everything that
 already works, and submit the complete plan. Do not weaken or delete a coverage
 rule to make a gap disappear.
+
+A gap marked [capability invariant] is not fixed by editing requirement
+metadata: Python checked the drawn values against the source file. Fix the
+operation that produced them, or use the data-driven operation the gap names.
 """
 
 #: Semantic review of requirements arithmetic cannot settle. Deliberately small:
 #: it sees requirement texts and an operation summary, never the whole plan.
 SEMANTIC_REVIEW_PROMPT = """\
 You are reviewing whether a CAD drawing plan satisfies each requirement. You
-are given the requirements and a summary of the operations in the plan.
+are given the requirements, a summary of the operations, and verified_facts:
+measurements the engine already took from the drawing and the source file.
 
 For each requirement id, answer with a status:
-- "satisfied": operations clearly address it
+- "satisfied": the operations and verified_facts together address it
 - "partial": partly addressed
 - "missing": nothing addresses it
 
-Judge only what the operations show. Do not assume anything not listed.
+Treat verified_facts as established. A fact recorded there needs no further
+mention anywhere else: if it says every source record was drawn, every heading
+was drawn and no text overflowed, then those things are true. Do not mark a
+requirement partial because the operation list does not restate a verified
+fact. Judge only what the operations and verified_facts show, and do not assume
+anything neither of them records.
 Reply with a JSON object: {"R1": {"status": "...", "reason": "..."}, ...}
 Keep each reason under 20 words.
 """

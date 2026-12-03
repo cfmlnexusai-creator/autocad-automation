@@ -5,6 +5,8 @@
   "min_text_height_mm": 2,
   "max_text_height_mm": 2000,
   "default_text_height_mm": 150,
+  "table_min_text_width_factor": 0.70,
+  "table_row_height_ratio": 1.8,
   "layers": {
     "naming_note": "Suggested names only. The AI may choose others; validation checks characters and length, not vocabulary.",
     "suggested": {
@@ -30,6 +32,7 @@
   },
   "dimension": {
     "default_text_height_mm": 150,
+  "table_min_text_width_factor": 0.70,
     "arrow_size_ratio": 0.6
   },
   "limits": {

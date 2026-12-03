@@ -171,9 +171,8 @@ def ask_approval(
     print_requirements(requirements)
     if plan.missing_information:
         print("  NOTE: the plan reports missing information. Review it carefully.")
-    if requirements is not None and not requirements.passed:
-        print("  WARNING: this plan does NOT satisfy every stated requirement.")
-        print("           Approving it draws an incomplete drawing.")
+    if not validation.passed or plan.requires_clarification or requirements is None or not requirements.passed:
+        return False
     try:
         answer = input("  Approve this plan and draw it in AutoCAD? [y/N] ").strip().lower()
     except EOFError:
@@ -445,6 +444,10 @@ def cmd_execute(args: argparse.Namespace) -> int:
     validation = c.plans.validate(plan)
     approval_context = c.plans.context_hashes(plan) if validation.passed else None
     requirements = c.execution.check_requirements(plan) if validation.passed else None
+    if not validation.passed or plan.requires_clarification or requirements is None or not requirements.passed:
+        print_plan(plan, validation)
+        print_requirements(requirements)
+        return 2
     approved = True if args.yes else ask_approval(plan, validation, requirements)
 
     if not approved:

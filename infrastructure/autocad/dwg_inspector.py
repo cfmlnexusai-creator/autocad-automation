@@ -5,7 +5,7 @@ from pathlib import Path
 
 from config.settings import Settings
 from domain.exceptions import AutoCADConnectionError
-from infrastructure.autocad.connection import AutoCadConnection
+from infrastructure.autocad.connection import AutoCadConnection, _is_busy
 from infrastructure.autocad.execution_lock import cad_execution
 
 
@@ -42,14 +42,16 @@ def _entity(entity, unsupported):
     for name in names or ():
         try:
             geometry[name] = getattr(entity, name)
-        except Exception:
+        except Exception as exc:
+            if not isinstance(exc, AttributeError) and _is_busy(exc):
+                raise
             unreadable.append(name)
-    if names is None:
-        unsupported[kind] += 1
     if kind in ("AcDbText", "AcDbMText"):
         try:
             geometry["BoundingBox"] = entity.GetBoundingBox()
-        except Exception:
+        except Exception as exc:
+            if not isinstance(exc, AttributeError) and _is_busy(exc):
+                raise
             unreadable.append("BoundingBox")
     if kind in ("AcDbPolyline", "AcDb2dPolyline") and "Coordinates" in geometry:
         stride = 2 if kind == "AcDbPolyline" else 3
@@ -58,7 +60,9 @@ def _entity(entity, unsupported):
             geometry["Bulges"] = [
                 entity.GetBulge(i) for i in range(count if geometry.get("Closed") else count - 1)
             ]
-        except Exception:
+        except Exception as exc:
+            if not isinstance(exc, AttributeError) and _is_busy(exc):
+                raise
             unreadable.append("Bulges")
     if kind == "AcDbBlockReference":
         geometry["Attributes"] = []
@@ -71,9 +75,14 @@ def _entity(entity, unsupported):
                         "text": attribute.TextString, "position": attribute.InsertionPoint,
                         "constant": method == "GetConstantAttributes",
                     })
-            except Exception:
+            except Exception as exc:
+                if not isinstance(exc, AttributeError) and _is_busy(exc):
+                    raise
                 unreadable.append(method)
-    return {"handle": entity.Handle, "type": kind, "layer": entity.Layer,
+    handle, layer = entity.Handle, entity.Layer
+    if names is None:
+        unsupported[kind] += 1
+    return {"handle": handle, "type": kind, "layer": layer,
             "geometry": geometry, "unreadable_properties": unreadable}
 
 
@@ -85,20 +94,36 @@ def inspect_dwg(path: Path, settings: Settings) -> dict:
     with cad_execution(settings.lock_dir, "dwg-inspection", timeout_s=settings.lock_timeout_s):
         with connection.read_only_document(source) as doc:
             unsupported: Counter[str] = Counter()
+            read = connection.read_com
+            def items(collection):
+                count = read(lambda: collection.Count)
+                return (read(lambda: collection.Item(index)) for index in range(count))
+
+            def entities(collection):
+                return [read(lambda: _entity(item, unsupported)) for item in items(collection)]
+
+            layouts = list(items(read(lambda: doc.Layouts)))
+            blocks = list(items(read(lambda: doc.Blocks)))
+            model = entities(read(lambda: doc.ModelSpace))
+            papers = {}
+            layout_info = []
+            for item in layouts:
+                name, model_type, order = read(lambda: (item.Name, item.ModelType, item.TabOrder))
+                layout_info.append({"name": name, "model": bool(model_type), "tab_order": order})
+                if not model_type:
+                    papers[name] = entities(read(lambda: item.Block))
+            definitions = {}
+            xrefs = []
+            for item in blocks:
+                name, is_layout, is_xref = read(lambda: (item.Name, item.IsLayout, item.IsXRef))
+                if is_xref:
+                    xrefs.append(name)
+                elif not is_layout:
+                    definitions[name] = entities(item)
             return {
-                "source": str(source), "insunits": doc.GetVariable("INSUNITS"),
-                "layers": [layer.Name for layer in doc.Layers],
-                "layouts": [{"name": item.Name, "model": bool(item.ModelType),
-                             "tab_order": item.TabOrder} for item in doc.Layouts],
-                "model_space": [_entity(item, unsupported) for item in doc.ModelSpace],
-                "paper_space": {
-                    item.Name: [_entity(entity, unsupported) for entity in item.Block]
-                    for item in doc.Layouts if not item.ModelType
-                },
-                "block_definitions": {
-                    item.Name: [_entity(entity, unsupported) for entity in item]
-                    for item in doc.Blocks if not item.IsLayout and not item.IsXRef
-                },
-                "external_references": [item.Name for item in doc.Blocks if item.IsXRef],
+                "source": str(source), "insunits": read(lambda: doc.GetVariable("INSUNITS")),
+                "layers": [read(lambda: layer.Name) for layer in items(read(lambda: doc.Layers))],
+                "layouts": layout_info, "model_space": model, "paper_space": papers,
+                "block_definitions": definitions, "external_references": xrefs,
                 "unsupported_entity_types": dict(unsupported),
             }
