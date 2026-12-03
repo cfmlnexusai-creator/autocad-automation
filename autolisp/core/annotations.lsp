@@ -40,3 +40,21 @@
                             ",\"bounds_max\":" (ai:jpt (vlax-safearray->list hi))
                             ",\"rotation\":" (ai:num (ai:rad->deg (cdr (assoc 50 ed))))
                             "}"))))))
+(defun ai:add-leader (pts lay / bad data e ed)
+  (cond
+    ((setq bad (ai:check-layer lay)) bad)
+    ((< (length pts) 2) (ai:err "add_leader needs at least two points"))
+    (t
+     (setq data (append
+       (list '(0 . "LEADER") '(100 . "AcDbEntity") (cons 8 lay)
+             '(100 . "AcDbLeader") (cons 3 (getvar "DIMSTYLE"))
+             '(71 . 1) '(72 . 0) '(73 . 3) '(74 . 0) '(75 . 0)
+             (cons 76 (length pts)))
+       (mapcar '(lambda (pt) (cons 10 (ai:p3 pt))) pts)
+       (list '(210 0.0 0.0 1.0) '(211 1.0 0.0 0.0))))
+     (if (not (entmake data))
+       (ai:err "entmake LEADER failed")
+       (progn
+         (setq e (entlast) ed (entget e))
+         (list (ai:echo (cdr (assoc 5 ed)) "LEADER" (cdr (assoc 8 ed))
+                        (strcat "{\"points\":" (ai:jpts (ai:all-10 ed)) "}"))))))))

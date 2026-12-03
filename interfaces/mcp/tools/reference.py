@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from typing import Literal
 
 from application.services.drafting_skills import select_skills
+from application.services.dataset_service import DatasetStore
+from application.services.pile_cap_input import DATASET
 from config.settings import Settings
 from domain.pile_cap import PileCapPlanInput, compose_pile_cap_plan
+from domain.exceptions import DatasetError
+from domain.pile_cap_detail import PileCapDetailInput, compile_pile_cap_detail
 
 
 def register(mcp) -> None:
@@ -19,14 +24,26 @@ def register(mcp) -> None:
     @mcp.tool()
     def check_pile_cap_parameters(parameters: PileCapPlanInput) -> dict:
         """Check supplied approved plan-view parameters and count resulting operations."""
-        from collections import Counter
-
         try:
             operations = compose_pile_cap_plan(parameters)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "source_revision": parameters.source_revision,
                 "operation_counts": dict(Counter(op.type for op in operations))}
+
+    @mcp.tool()
+    def inspect_pile_cap_detail(job_id: str) -> dict:
+        """Describe the job's prepared input without returning source coordinates."""
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", job_id):
+            return {"ok": False, "error": "Invalid job ID."}
+        try:
+            data = DatasetStore(Settings.load().outputs_dir).load(job_id, DATASET)
+            source = PileCapDetailInput.model_validate_json(data.records[0]["specification"])
+        except (DatasetError, IndexError, ValueError, KeyError):
+            return {"ok": False, "error": "No prepared pile-cap detail input for this job."}
+        return {"ok": True, "dataset": DATASET, "operation": "draw_pile_cap_detail",
+                "status": source.status, "views": [view.side for view in source.views],
+                "operation_counts": dict(Counter(op.type for op in compile_pile_cap_detail(source)))}
 
     @mcp.tool()
     def query_reference_region(

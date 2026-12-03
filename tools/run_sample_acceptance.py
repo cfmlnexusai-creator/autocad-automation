@@ -449,7 +449,20 @@ def run_sample(sample, attempt, base, budget, args):
             raise ValueError("A view-specific engineering comparison has not been established")
         if not sample.client:
             stage = "REFERENCE_COMPARISON"
-            source_geometry = compare_synthetic_geometry(sample, native, settings.geometry_tolerance_mm)
+            if sample.category == "pile-cap-detail":
+                from infrastructure.autocad.pile_cap_verification import render_preview, source_checks
+
+                response = read_json(job / "response.json")
+                source_geometry = source_checks(read_json(sample.input), native, response)
+                source_sha256 = hashlib.sha256(Path(sample.input).read_bytes()).hexdigest()
+                if source_sha256 != datasets["pile_cap_detail"].records[0]["sha256"]:
+                    source_geometry["passed"] = False
+                    source_geometry["issues"].append("Source changed after planning.")
+                source_geometry.update(source_sha256=source_sha256, dwg_sha256=before)
+                if source_geometry["passed"]:
+                    render_preview(native, response, job / "preview.svg")
+            else:
+                source_geometry = compare_synthetic_geometry(sample, native, settings.geometry_tolerance_mm)
             save_json(job / "reference_comparison_report.json", source_geometry)
             row["stages"]["source_geometry"] = source_geometry["passed"]
             if not source_geometry["passed"]:

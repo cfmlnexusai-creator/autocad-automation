@@ -398,6 +398,21 @@ def verify_requirements(
                     "zero because of the filter, not because the geometry is missing."
                 )
         expected, problem = _expected_count(requirement, datasets)
+        pile_detail = (
+            operations_by_id.get(operation_ids[0]) if len(operation_ids) == 1 else None
+        )
+        closed_inventory = pile_detail is not None and pile_detail.type == "draw_pile_cap_detail"
+        if closed_inventory:
+            from domain.pile_cap_detail import PileCapDetailInput, expected_entity_count
+
+            spec = requirement.coverage
+            if (spec is None or spec.dataset != pile_detail.dataset
+                    or spec.mode != "at_least_one" or kinds):
+                contradictions.append(f"{requirement.id}: expect complete pile-cap source coverage.")
+            else:
+                data = datasets[pile_detail.dataset]
+                source = PileCapDetailInput.model_validate_json(data.records[0]["specification"])
+                expected = expected_entity_count(source)
         evidence = [
             f"{op_id} ({operations_by_id[op_id].type}) -> {entities_by_operation.get(op_id, 0)} entities"
             for op_id in operation_ids
@@ -438,7 +453,10 @@ def verify_requirements(
             )
             continue
 
-        if actual >= expected:
+        if closed_inventory and actual > expected:
+            status = "partial"
+            note = f"{actual - expected} unexpected pile-cap entities"
+        elif actual >= expected:
             status = "satisfied"
             note = None
             # Over-counting means several operation types were lumped together,

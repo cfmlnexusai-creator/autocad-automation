@@ -47,7 +47,7 @@ def _compare_geometry(
         if not _points_close(params["end"], geometry.get("end"), tolerance):
             problems.append(f"end {params['end']} != {geometry.get('end')}")
 
-    elif kind in ("draw_polyline", "draw_rectangle"):
+    elif kind in ("draw_polyline", "draw_rectangle", "add_leader"):
         expected = params.get("points", [])
         actual = geometry.get("points", []) or []
         if len(expected) != len(actual):
@@ -258,7 +258,7 @@ def compare_saved_model_space(program, execution, native, tolerance=TOLERANCE) -
         object_name = entity["type"]
         native_type = {
             "AcDbLine": "LINE", "AcDbPolyline": "LWPOLYLINE", "AcDbCircle": "CIRCLE",
-            "AcDbArc": "ARC", "AcDbText": "TEXT",
+            "AcDbArc": "ARC", "AcDbText": "TEXT", "AcDbLeader": "LEADER",
         }.get(object_name, "DIMENSION" if object_name.endswith("Dimension") else object_name)
         if wanted_type != native_type or primitive.layer != entity["layer"]:
             issues.append(f"{primitive.id}: native type or layer differs")
@@ -278,7 +278,8 @@ def compare_saved_model_space(program, execution, native, tolerance=TOLERANCE) -
             if key in data:
                 geometry[name] = math.degrees(data[key])
         coordinates = data.get("Coordinates", [])
-        geometry["points"] = [coordinates[i:i + 2] for i in range(0, len(coordinates), 2)]
+        stride = 3 if native_type == "LEADER" else 2
+        geometry["points"] = [coordinates[i:i + 2] for i in range(0, len(coordinates), stride)]
         geometry["bulges"] = data.get("Bulges")
         if native_type == "TEXT":
             alignment = data.get("Alignment", -1)

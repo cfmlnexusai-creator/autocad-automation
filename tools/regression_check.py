@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from application.services.dataset_service import DatasetStore  # noqa: E402
 from application.services.drafting_skills import load_skills, skill_context  # noqa: E402
+from application.services.pile_cap_input import DATASET as PILE_CAP_DATASET, prepare_pile_cap_input  # noqa: E402
 from application.services.execution_service import ExecutionService  # noqa: E402
 from application.services.plan_service import PlanService  # noqa: E402
 from config.settings import Settings  # noqa: E402
@@ -1367,6 +1368,8 @@ EVERY_OPERATION = DrawingPlan(
         {"id": "create_layer", "type": "create_layer", "name": "V", "color": 7},
         {"id": "draw_line", "type": "draw_line", "layer": "V",
          "start": [0, 0], "end": [10, 0], "satisfies": ["R1"]},
+        {"id": "add_leader", "type": "add_leader", "layer": "V",
+         "points": [[0, 0], [10, 5], [15, 5]], "satisfies": ["R1"]},
         {"id": "draw_polyline", "type": "draw_polyline", "layer": "V",
          "points": [[0, 0], [10, 0], [10, 10]], "satisfies": ["R1"]},
         {"id": "draw_rectangle", "type": "draw_rectangle", "layer": "V",
@@ -1400,8 +1403,29 @@ EVERY_OPERATION = DrawingPlan(
     ],
 )
 emitted: dict[str, set[str]] = {}
-for primitive in expand_plan(EVERY_OPERATION, {"cols": COLUMNS_DATA},
-                             SETTINGS.standards()).primitives:
+with tempfile.TemporaryDirectory() as pile_cap_temp:
+    source_files = Path(__file__).resolve().parents[1] / "inputs" / "engineering" / "pile_cap_demo"
+    store = DatasetStore(Path(pile_cap_temp))
+    prepare_pile_cap_input(JOB, [str(source_files / "pile_cap_demo.json")], store)
+    detail = store.load(JOB, PILE_CAP_DATASET)
+    vocabulary = EVERY_OPERATION.model_dump()
+    vocabulary["datasets"].append(PILE_CAP_DATASET)
+    vocabulary["operations"].append({
+        "id": "draw_pile_cap_detail", "type": "draw_pile_cap_detail",
+        "dataset": PILE_CAP_DATASET, "satisfies": ["R1"],
+    })
+    program = expand_plan(DrawingPlan.model_validate(vocabulary),
+                          {"cols": COLUMNS_DATA, PILE_CAP_DATASET: detail},
+                          SETTINGS.standards())
+    prepare_pile_cap_input(JOB, [str(source_files / "pile_cap_variation.json")], store)
+    variation = expand_plan(DrawingPlan.model_validate(vocabulary),
+                            {"cols": COLUMNS_DATA, PILE_CAP_DATASET: store.load(JOB, PILE_CAP_DATASET)},
+                            SETTINGS.standards())
+check("the same pile-cap operation adds the supplied bar in the second variation",
+      variation.expected_entities == program.expected_entities + 1
+      and any(p.params.get("points") == [[0, 0], [5000, 0], [5000, 4100], [0, 4100]]
+              for p in variation.primitives))
+for primitive in program.primitives:
     emitted.setdefault(primitive.plan_operation_id, set()).add(primitive.kind)
 check("every operation type was exercised",
       set(emitted) == set(PRIMITIVE_KINDS_BY_OPERATION),
@@ -2172,6 +2196,51 @@ try:
 except ValueError as exc:
     outside_cover = "cover boundary" in str(exc)
 check("parameter workflow rejects repeated paths outside approved cover", outside_cover)
+
+from tempfile import TemporaryDirectory
+from domain.validators.input import SUPPORTED_SUFFIXES, validate_input_file
+from infrastructure.files.registry import reader_for, supported_suffixes
+
+section("Input adapter coverage")
+check("all registered input formats pass the file validator", set(supported_suffixes()) == SUPPORTED_SUFFIXES)
+with TemporaryDirectory() as folder:
+    notes = Path(folder) / "instructions.txt"
+    notes.write_text("Units mm\n\nAsset 001", encoding="utf-8-sig")
+    validate_input_file(notes)
+    adapter = reader_for(notes)
+    check("text inspection and normalization retain physical line numbers and leading zeros",
+          adapter.inspect(str(notes)).format == "txt" and
+          adapter.rows(str(notes), "notes")[1:] == [[1, "Units mm"], [3, "Asset 001"]])
+
+with TemporaryDirectory() as folder:
+    from docx import Document
+    import ezdxf
+    import pymupdf
+
+    root = Path(folder)
+    word = Document()
+    word.add_paragraph("Draw only on layer IDENT.")
+    table = word.add_table(rows=1, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "007", "north"
+    word.save(root / "register.docx")
+    word_reader = reader_for(root / "register.docx")
+    check("Word exposes complete scope notes and original table text",
+          "Draw only on layer IDENT." in word_reader.inspect(root / "register.docx").notes[0]
+          and word_reader.rows(root / "register.docx", "table_1") == [["007", "north"]])
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((32, 60), "Only the marked bores.")
+        page.draw_line((10, 10), (40, 40))
+        pdf.save(root / "scope.pdf")
+    pdf_reader = reader_for(root / "scope.pdf")
+    check("PDF exposes prose scope and native vector segments independently",
+          "Only the marked bores." in pdf_reader.inspect(root / "scope.pdf").notes[0]
+          and pdf_reader.rows(root / "scope.pdf", "page_1_paths")[1][2] == "l")
+    drawing = ezdxf.new()
+    drawing.modelspace().add_circle((10, 20), 6)
+    drawing.saveas(root / "part.dxf")
+    row = reader_for(root / "part.dxf").rows(root / "part.dxf", "*Model_Space")[1]
+    check("DXF preserves native circle type and radius group", row[1] == "CIRCLE" and [40, 6.0] in json.loads(row[3]))
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pc2-job", type=Path, help="Also verify an exported PC2 job.")

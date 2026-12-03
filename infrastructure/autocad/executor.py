@@ -94,7 +94,9 @@ def _lisp_number(value: float, key: str) -> str:
             f"Parameter {key!r} is {number:g}, beyond the serialisable range.",
             details={"key": key, "limit": MAX_ABS_VALUE},
         )
-    return str(int(number)) if key in INTEGER_KEYS else f"{number:.6f}"
+    if key in INTEGER_KEYS:
+        return str(int(number))
+    return f"{number:.9f}" if key == "bulges" else f"{number:.6f}"
 
 
 def _lisp_value(value: Any, key: str) -> str:

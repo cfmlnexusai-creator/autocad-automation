@@ -38,7 +38,7 @@
      (setq i 0)
      (foreach p pts
        (setq data (append data (list (cons 10 (ai:p2 p)))))
-       (if (nth i bulges)
+       (if (and bulges (< i (length bulges)))
          (setq data (append data (list (cons 42 (float (nth i bulges)))))))
        (setq i (1+ i)))
      (if (not (entmake data))
@@ -51,7 +51,7 @@
              (setq obj (vlax-ename->vla-object e) i 0 payload ",\"bulges\":[")
              (repeat (length bulges)
                (setq payload (strcat payload (if (= i 0) "" ",")
-                                     (ai:num (vla-GetBulge obj i)))
+                                     (rtos (vla-GetBulge obj i) 2 9))
                      i (1+ i)))
              (setq payload (strcat payload "]"))))
          (list (ai:echo (cdr (assoc 5 ed)) "LWPOLYLINE" (cdr (assoc 8 ed))

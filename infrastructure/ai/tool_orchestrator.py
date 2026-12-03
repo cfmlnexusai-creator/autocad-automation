@@ -79,7 +79,10 @@ class ToolTrace:
                 "sequence": len(self.entries) + 1,
                 "tool": name,
                 "arguments": arguments,
-                "result_preview": (result if name in {"submit_drawing_plan"} else _preview(result)),
+                "result_preview": (
+                    result if name in {"submit_drawing_plan", "find_drafting_skills"}
+                    else _preview(result)
+                ),
                 "result_truncated": truncated,
                 "duration_ms": ms,
             }

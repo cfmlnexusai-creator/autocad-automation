@@ -82,6 +82,9 @@ def expand_plan(
         elif kind == "draw_line":
             emit(op.id, "draw_line", op.layer, {"start": op.start[:2], "end": op.end[:2]})
 
+        elif kind == "add_leader":
+            emit(op.id, "add_leader", op.layer, {"points": [p[:2] for p in op.points]})
+
         elif kind == "draw_polyline":
             points = [p[:2] for p in op.points]
             if op.closed and len(points) > 2 and points[0] == points[-1]:
@@ -352,6 +355,29 @@ def expand_plan(
                         "cell_bounds": placement.bounds,
                     },
                 )
+
+        elif kind == "draw_pile_cap_detail":
+            from domain.pile_cap_detail import PileCapDetailInput, compile_pile_cap_detail
+            from domain.validators.plan import validate_plan
+
+            dataset = dataset_for(op.dataset, op.id)
+            if len(dataset.records) != 1 or dataset.sheet != "pile-cap-detail/1":
+                raise PlanExpansionError("Pile-cap detailing requires one prepared engineering input.")
+            try:
+                source = PileCapDetailInput.model_validate_json(dataset.records[0]["specification"])
+                nested = plan.model_copy(update={
+                    "operations": compile_pile_cap_detail(source),
+                    "datasets": [],
+                })
+                validation = validate_plan(nested, {}, standards)
+                if not validation.passed:
+                    raise ValueError(validation.as_feedback())
+            except (KeyError, TypeError, ValueError) as exc:
+                raise PlanExpansionError(f"Invalid pile-cap input: {exc}") from exc
+            for primitive in expand_plan(nested, {}, standards).primitives:
+                emit(op.id, primitive.kind, primitive.layer, primitive.params, row=1,
+                     derivation={"dataset": op.dataset, "source_file": dataset.source_file,
+                                 "source_row": 1, "component": primitive.plan_operation_id})
 
         else:  # pragma: no cover - the discriminated union makes this unreachable
             raise PlanExpansionError(f"no expansion rule for operation type {kind!r}")

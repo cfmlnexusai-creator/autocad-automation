@@ -9,27 +9,17 @@ from infrastructure.files.csv_reader import CsvReader
 from infrastructure.files.excel_reader import ExcelReader
 from infrastructure.files.json_reader import JsonReader
 
-READERS = (ExcelReader(), CsvReader(), JsonReader())
+from infrastructure.files.text_reader import TextReader
 
-#: Formats planned but not implemented in this POC. Named so that a request for
-#: one fails clearly instead of looking unsupported for no reason.
-PLANNED_FORMATS = {
-    ".pdf": "PDF extraction is planned, not implemented in this POC.",
-    ".png": "Image input is planned, not implemented in this POC.",
-    ".jpg": "Image input is planned, not implemented in this POC.",
-    ".dwg": "Reading existing DWG input is planned, not implemented in this POC.",
-}
+from infrastructure.files.document_readers import DwgReader, DxfReader, LegacyExcelReader, PdfReader, RasterReader, WordReader
 
-
+READERS = (ExcelReader(), CsvReader(), JsonReader(), TextReader(), WordReader(), LegacyExcelReader(),
+           PdfReader(), DxfReader(), DwgReader(), RasterReader())
 def reader_for(path: str | Path):
     suffix = Path(path).suffix.lower()
     for reader in READERS:
         if suffix in reader.suffixes:
             return reader
-    if suffix in PLANNED_FORMATS:
-        raise InputValidationError(
-            PLANNED_FORMATS[suffix], details={"path": str(path), "format": suffix}
-        )
     raise InputValidationError(
         f"No reader for {suffix!r}.",
         details={

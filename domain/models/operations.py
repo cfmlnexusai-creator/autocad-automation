@@ -84,6 +84,12 @@ class DrawRectangle(BaseOperation):
     corner2: Point
 
 
+class AddLeader(BaseOperation):
+    type: Literal["add_leader"]
+    layer: str
+    points: list[Point] = Field(min_length=2, max_length=16)
+
+
 class DrawCircle(BaseOperation):
     type: Literal["draw_circle"]
     layer: str
@@ -272,12 +278,19 @@ class AddTextsFromData(BaseOperation):
     justify: Justify = "center"
 
 
+class DrawPileCapDetail(BaseOperation):
+    """Generate every view and annotation in one prepared pile-cap dataset."""
+    type: Literal["draw_pile_cap_detail"]
+    dataset: str
+
+
 Operation = Annotated[
     Union[
         CreateLayer,
         DrawLine,
         DrawPolyline,
         DrawRectangle,
+        AddLeader,
         DrawCircle,
         DrawArc,
         AddText,
@@ -288,6 +301,7 @@ Operation = Annotated[
         DrawGridFromData,
         AddTextsFromData,
         DrawTableFromData,
+        DrawPileCapDetail,
     ],
     Field(discriminator="type"),
 ]
@@ -297,6 +311,7 @@ OPERATION_TYPES: tuple[type[BaseOperation], ...] = (
     DrawLine,
     DrawPolyline,
     DrawRectangle,
+    AddLeader,
     DrawCircle,
     DrawArc,
     AddText,
@@ -307,6 +322,7 @@ OPERATION_TYPES: tuple[type[BaseOperation], ...] = (
     DrawGridFromData,
     AddTextsFromData,
     DrawTableFromData,
+    DrawPileCapDetail,
 )
 
 SUPPORTED_OPERATIONS: tuple[str, ...] = tuple(
@@ -323,6 +339,7 @@ DATA_DRIVEN_OPERATIONS = frozenset(
         "draw_grid_from_data",
         "add_texts_from_data",
         "draw_table_from_data",
+        "draw_pile_cap_detail",
     }
 )
 
@@ -341,6 +358,7 @@ PRIMITIVE_KINDS_BY_OPERATION: dict[str, frozenset[str]] = {
     "draw_line": frozenset({"draw_line"}),
     "draw_polyline": frozenset({"draw_polyline"}),
     "draw_rectangle": frozenset({"draw_rectangle"}),
+    "add_leader": frozenset({"add_leader"}),
     "draw_circle": frozenset({"draw_circle"}),
     "draw_arc": frozenset({"draw_arc"}),
     "add_text": frozenset({"add_text"}),
@@ -351,6 +369,10 @@ PRIMITIVE_KINDS_BY_OPERATION: dict[str, frozenset[str]] = {
     "draw_grid_from_data": frozenset({"draw_line"}),
     "add_texts_from_data": frozenset({"add_text"}),
     "draw_table_from_data": frozenset({"draw_line", "add_text"}),
+    "draw_pile_cap_detail": frozenset({
+        "create_layer", "draw_line", "draw_rectangle", "draw_polyline",
+        "draw_circle", "add_text", "add_leader", "add_dimension",
+    }),
 }
 
 #: Operations that expand into exactly one primitive kind. Only these have an

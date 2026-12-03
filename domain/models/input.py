@@ -50,7 +50,7 @@ class FileInspection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str
-    format: Literal["xlsx", "csv", "json"]
+    format: Literal["xlsx", "csv", "json", "txt", "docx", "xls", "pdf", "dxf", "dwg", "image"]
     size_bytes: int = 0
     sheets: list[SheetInspection] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)

@@ -93,7 +93,7 @@ def register(mcp) -> None:
     def inspect_workbook(path: str) -> dict[str, Any]:
         """Describe a whole input file: sheets, sizes, header rows and unit hints.
 
-        Works for .xlsx, .csv and .json. Call this first for any file you have
+        Works for registered spreadsheet, CAD, image and document readers. Call this first for any file you have
         not seen. It does not read every row -- use inspect_sheet and
         read_sheet_range for detail.
 

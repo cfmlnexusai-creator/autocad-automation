@@ -21,6 +21,7 @@ PrimitiveKind = Literal[
     "draw_arc",
     "add_text",
     "add_dimension",
+    "add_leader",
 ]
 
 #: Entities each primitive is expected to create in the drawing.
@@ -33,6 +34,7 @@ ENTITIES_PER_PRIMITIVE: dict[str, int] = {
     "draw_arc": 1,
     "add_text": 1,
     "add_dimension": 1,
+    "add_leader": 1,
 }
 
 #: DXF entity type each primitive must produce, checked after execution.
@@ -44,6 +46,7 @@ EXPECTED_ENTITY_TYPE: dict[str, str] = {
     "draw_arc": "ARC",
     "add_text": "TEXT",
     "add_dimension": "DIMENSION",
+    "add_leader": "LEADER",
 }
 
 

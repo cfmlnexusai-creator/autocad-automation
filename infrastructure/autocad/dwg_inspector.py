@@ -127,9 +127,14 @@ def inspect_dwg(path: Path, settings: Settings) -> dict:
                     xrefs.append(name)
                 elif not is_layout:
                     definitions[name] = entities(item)
+            layers = {
+                read(lambda: layer.Name): read(lambda: layer.Linetype)
+                for layer in items(read(lambda: doc.Layers))
+            }
             return {
                 "source": str(source), "insunits": read(lambda: doc.GetVariable("INSUNITS")),
-                "layers": [read(lambda: layer.Name) for layer in items(read(lambda: doc.Layers))],
+                "layers": list(layers),
+                "layer_linetypes": layers,
                 "layouts": layout_info, "model_space": model, "paper_space": papers,
                 "block_definitions": definitions, "external_references": xrefs,
                 "unsupported_entity_types": dict(unsupported),

@@ -318,6 +318,8 @@ def _echo_geometry(kind: str, params: dict) -> dict:
     """Mirror what AutoLISP would report, so verification exercises the same code."""
     if kind == "draw_line":
         return {"start": params["start"][:2], "end": params["end"][:2]}
+    if kind == "add_leader":
+        return {"points": [p[:2] for p in params["points"]]}
     if kind in ("draw_polyline", "draw_rectangle"):
         geometry = {"points": [p[:2] for p in params["points"]], "closed": bool(params.get("closed"))}
         if "bulges" in params:

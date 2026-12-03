@@ -1,0 +1,932 @@
+{
+  "format": "pile-cap-detail/1",
+  "status": "SYNTHETIC DEMONSTRATION - NOT FOR CONSTRUCTION",
+  "layers": [
+    {
+      "name": "S-CAP",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-PILES",
+      "color": 8,
+      "linetype": "Hidden"
+    },
+    {
+      "name": "S-COL",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-COVER",
+      "color": 8,
+      "linetype": "Hidden"
+    },
+    {
+      "name": "S-TOP-X",
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-TOP-Y",
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-BOT-X",
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-BOT-Y",
+      "color": 6,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-SIDE",
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-SHEAR",
+      "color": 2,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-LEADERS",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-SECTION",
+      "color": 5,
+      "linetype": "Center"
+    },
+    {
+      "name": "A-DIMS",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-TEXT",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-SHAPES",
+      "color": 7,
+      "linetype": "Continuous"
+    }
+  ],
+  "views": [
+    {
+      "side": "top",
+      "origin": [
+        0,
+        0
+      ],
+      "heading": "TOP REINFORCEMENT PLAN",
+      "heading_at": [
+        2200.0,
+        4060
+      ],
+      "members": {
+        "units": "mm",
+        "datum": "Synthetic local plan coordinate system",
+        "source_revision": "DEMO-A",
+        "approval_reference": "Demo fixture only; no engineering approval",
+        "unresolved_conflicts": [],
+        "cap": {
+          "corner": [
+            0,
+            0
+          ],
+          "size": [
+            4400,
+            3600
+          ]
+        },
+        "piles": [
+          {
+            "center": [
+              850,
+              780
+            ],
+            "diameter": 750
+          },
+          {
+            "center": [
+              3550,
+              780
+            ],
+            "diameter": 750
+          },
+          {
+            "center": [
+              850,
+              2820
+            ],
+            "diameter": 750
+          },
+          {
+            "center": [
+              3550,
+              2820
+            ],
+            "diameter": 750
+          }
+        ],
+        "column": {
+          "corner": [
+            1860.0,
+            1380.0
+          ],
+          "size": [
+            680,
+            840
+          ]
+        },
+        "cover": 80,
+        "groups": [
+          {
+            "mark": "T01",
+            "diameter": 20,
+            "path": [
+              [
+                170,
+                740
+              ],
+              [
+                170,
+                635
+              ],
+              [
+                245,
+                560
+              ],
+              [
+                4155,
+                560
+              ],
+              [
+                4230,
+                635
+              ],
+              [
+                4230,
+                740
+              ]
+            ],
+            "bulges": [
+              0,
+              0.414213562,
+              0,
+              0.414213562,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              380
+            ],
+            "count": 6,
+            "layer": "S-TOP-X",
+            "callout": "T01  6 x D20  X / 380 CRS",
+            "callout_at": [
+              4860,
+              3254
+            ]
+          },
+          {
+            "mark": "T02",
+            "diameter": 16,
+            "path": [
+              [
+                950,
+                195
+              ],
+              [
+                1055,
+                195
+              ],
+              [
+                1130,
+                270
+              ],
+              [
+                1130,
+                3330
+              ],
+              [
+                1055,
+                3405
+              ],
+              [
+                950,
+                3405
+              ]
+            ],
+            "bulges": [
+              0,
+              0.414213562,
+              0,
+              0.414213562,
+              0
+            ],
+            "closed": false,
+            "step": [
+              420,
+              0
+            ],
+            "count": 6,
+            "layer": "S-TOP-Y",
+            "callout": "T02  6 x D16  Y / 420 CRS",
+            "callout_at": [
+              4860,
+              2554
+            ]
+          },
+          {
+            "mark": "SF01",
+            "diameter": 16,
+            "path": [
+              [
+                190,
+                120
+              ],
+              [
+                4210,
+                120
+              ],
+              [
+                4280,
+                190
+              ],
+              [
+                4280,
+                3410
+              ],
+              [
+                4210,
+                3480
+              ],
+              [
+                190,
+                3480
+              ],
+              [
+                120,
+                3410
+              ],
+              [
+                120,
+                190
+              ]
+            ],
+            "bulges": [
+              0,
+              0.414213562,
+              0,
+              0.414213562,
+              0,
+              0.414213562,
+              0,
+              0.414213562
+            ],
+            "closed": true,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-SIDE",
+            "callout": "SF01  1 x D16  SIDE FACE / R70",
+            "callout_at": [
+              4860,
+              1854
+            ]
+          }
+        ],
+        "cap_layer": "S-CAP",
+        "pile_layer": "S-PILES",
+        "column_layer": "S-COL",
+        "callout_layer": "A-LEADERS",
+        "callout_height": 72
+      },
+      "cover_layer": "S-COVER",
+      "dimension_layer": "A-DIMS",
+      "dimension_height": 80,
+      "marker_layer": "A-SECTION",
+      "markers": [
+        {
+          "text": "A",
+          "start": [
+            -740,
+            2088.0
+          ],
+          "end": [
+            5850,
+            2088.0
+          ],
+          "radius": 115
+        }
+      ],
+      "leaders": [
+        {
+          "mark": "T01",
+          "vertices": [
+            [
+              4155,
+              560
+            ],
+            [
+              4710,
+              3200
+            ],
+            [
+              5600,
+              3200
+            ]
+          ]
+        },
+        {
+          "mark": "T02",
+          "vertices": [
+            [
+              1055,
+              3405
+            ],
+            [
+              4710,
+              2500
+            ],
+            [
+              5600,
+              2500
+            ]
+          ]
+        },
+        {
+          "mark": "SF01",
+          "vertices": [
+            [
+              4280,
+              190
+            ],
+            [
+              4710,
+              1800
+            ],
+            [
+              5600,
+              1800
+            ]
+          ]
+        }
+      ],
+      "dimensions": [
+        {
+          "kind": "linear_horizontal",
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            4400,
+            0
+          ],
+          "dim_line": [
+            0,
+            -340
+          ]
+        },
+        {
+          "kind": "linear_vertical",
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            0,
+            3600
+          ],
+          "dim_line": [
+            -360,
+            0
+          ]
+        },
+        {
+          "kind": "linear_horizontal",
+          "start": [
+            1860.0,
+            1380.0
+          ],
+          "end": [
+            2540.0,
+            1380.0
+          ],
+          "dim_line": [
+            1860.0,
+            1120.0
+          ]
+        },
+        {
+          "kind": "linear_horizontal",
+          "start": [
+            850,
+            2820
+          ],
+          "end": [
+            3550,
+            2820
+          ],
+          "dim_line": [
+            850,
+            3790
+          ]
+        }
+      ]
+    },
+    {
+      "side": "bottom",
+      "origin": [
+        6950,
+        0
+      ],
+      "heading": "BOTTOM REINFORCEMENT PLAN",
+      "heading_at": [
+        2200.0,
+        4060
+      ],
+      "members": {
+        "units": "mm",
+        "datum": "Synthetic local plan coordinate system",
+        "source_revision": "DEMO-A",
+        "approval_reference": "Demo fixture only; no engineering approval",
+        "unresolved_conflicts": [],
+        "cap": {
+          "corner": [
+            0,
+            0
+          ],
+          "size": [
+            4400,
+            3600
+          ]
+        },
+        "piles": [
+          {
+            "center": [
+              850,
+              780
+            ],
+            "diameter": 750
+          },
+          {
+            "center": [
+              3550,
+              780
+            ],
+            "diameter": 750
+          },
+          {
+            "center": [
+              850,
+              2820
+            ],
+            "diameter": 750
+          },
+          {
+            "center": [
+              3550,
+              2820
+            ],
+            "diameter": 750
+          }
+        ],
+        "column": {
+          "corner": [
+            1860.0,
+            1380.0
+          ],
+          "size": [
+            680,
+            840
+          ]
+        },
+        "cover": 80,
+        "groups": [
+          {
+            "mark": "B01",
+            "diameter": 20,
+            "path": [
+              [
+                235,
+                830
+              ],
+              [
+                235,
+                725
+              ],
+              [
+                310,
+                650
+              ],
+              [
+                4090,
+                650
+              ],
+              [
+                4165,
+                725
+              ],
+              [
+                4165,
+                830
+              ]
+            ],
+            "bulges": [
+              0,
+              0.414213562,
+              0,
+              0.414213562,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              380
+            ],
+            "count": 6,
+            "layer": "S-BOT-X",
+            "callout": "B01  6 x D20  X / 380 CRS",
+            "callout_at": [
+              4860,
+              3254
+            ]
+          },
+          {
+            "mark": "B02",
+            "diameter": 16,
+            "path": [
+              [
+                1060,
+                240
+              ],
+              [
+                1165,
+                240
+              ],
+              [
+                1240,
+                315
+              ],
+              [
+                1240,
+                3285
+              ],
+              [
+                1165,
+                3360
+              ],
+              [
+                1060,
+                3360
+              ]
+            ],
+            "bulges": [
+              0,
+              0.414213562,
+              0,
+              0.414213562,
+              0
+            ],
+            "closed": false,
+            "step": [
+              420,
+              0
+            ],
+            "count": 6,
+            "layer": "S-BOT-Y",
+            "callout": "B02  6 x D16  Y / 420 CRS",
+            "callout_at": [
+              4860,
+              2554
+            ]
+          },
+          {
+            "mark": "SH01",
+            "diameter": 12,
+            "path": [
+              [
+                2640.0,
+                1050
+              ],
+              [
+                2750.0,
+                1050
+              ],
+              [
+                2800.0,
+                1100
+              ],
+              [
+                2800.0,
+                1240
+              ],
+              [
+                2750.0,
+                1290
+              ],
+              [
+                2705.0,
+                1290
+              ]
+            ],
+            "bulges": [
+              0,
+              0.414213562,
+              0,
+              0.414213562,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              420
+            ],
+            "count": 4,
+            "layer": "S-SHEAR",
+            "callout": "SH01  4 x D12  SHEAR HOOK / R50",
+            "callout_at": [
+              4860,
+              1854
+            ]
+          }
+        ],
+        "cap_layer": "S-CAP",
+        "pile_layer": "S-PILES",
+        "column_layer": "S-COL",
+        "callout_layer": "A-LEADERS",
+        "callout_height": 72
+      },
+      "cover_layer": "S-COVER",
+      "dimension_layer": "A-DIMS",
+      "dimension_height": 80,
+      "marker_layer": "A-SECTION",
+      "markers": [
+        {
+          "text": "A",
+          "start": [
+            -740,
+            2088.0
+          ],
+          "end": [
+            5850,
+            2088.0
+          ],
+          "radius": 115
+        }
+      ],
+      "leaders": [
+        {
+          "mark": "B01",
+          "vertices": [
+            [
+              4090,
+              650
+            ],
+            [
+              4710,
+              3200
+            ],
+            [
+              5600,
+              3200
+            ]
+          ]
+        },
+        {
+          "mark": "B02",
+          "vertices": [
+            [
+              1165,
+              3360
+            ],
+            [
+              4710,
+              2500
+            ],
+            [
+              5600,
+              2500
+            ]
+          ]
+        },
+        {
+          "mark": "SH01",
+          "vertices": [
+            [
+              2750.0,
+              1050
+            ],
+            [
+              4710,
+              1800
+            ],
+            [
+              5600,
+              1800
+            ]
+          ]
+        }
+      ],
+      "dimensions": [
+        {
+          "kind": "linear_horizontal",
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            4400,
+            0
+          ],
+          "dim_line": [
+            0,
+            -340
+          ]
+        },
+        {
+          "kind": "linear_vertical",
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            0,
+            3600
+          ],
+          "dim_line": [
+            -360,
+            0
+          ]
+        },
+        {
+          "kind": "linear_horizontal",
+          "start": [
+            1860.0,
+            1380.0
+          ],
+          "end": [
+            2540.0,
+            1380.0
+          ],
+          "dim_line": [
+            1860.0,
+            1120.0
+          ]
+        },
+        {
+          "kind": "linear_horizontal",
+          "start": [
+            850,
+            2820
+          ],
+          "end": [
+            3550,
+            2820
+          ],
+          "dim_line": [
+            850,
+            3790
+          ]
+        }
+      ]
+    }
+  ],
+  "diagrams": [
+    {
+      "mark": "T01",
+      "origin": [
+        0,
+        -2270
+      ],
+      "scale": 0.22,
+      "label": "T01  D20 / DIAGRAM",
+      "label_at": [
+        0,
+        -2460
+      ]
+    },
+    {
+      "mark": "T02",
+      "origin": [
+        1650,
+        -2270
+      ],
+      "scale": 0.22,
+      "label": "T02  D16 / DIAGRAM",
+      "label_at": [
+        1650,
+        -2460
+      ]
+    },
+    {
+      "mark": "SF01",
+      "origin": [
+        3300,
+        -2270
+      ],
+      "scale": 0.22,
+      "label": "SF01  D16 / DIAGRAM",
+      "label_at": [
+        3300,
+        -2460
+      ]
+    },
+    {
+      "mark": "B01",
+      "origin": [
+        6950,
+        -2270
+      ],
+      "scale": 0.22,
+      "label": "B01  D20 / DIAGRAM",
+      "label_at": [
+        6950,
+        -2460
+      ]
+    },
+    {
+      "mark": "B02",
+      "origin": [
+        8600,
+        -2270
+      ],
+      "scale": 0.22,
+      "label": "B02  D16 / DIAGRAM",
+      "label_at": [
+        8600,
+        -2460
+      ]
+    },
+    {
+      "mark": "SH01",
+      "origin": [
+        10250,
+        -2270
+      ],
+      "scale": 0.22,
+      "label": "SH01  D12 / DIAGRAM",
+      "label_at": [
+        10250,
+        -2460
+      ]
+    }
+  ],
+  "diagrams_layer": "A-SHAPES",
+  "notes_layer": "A-TEXT",
+  "notes": [
+    {
+      "text": "FOUR-PILE CAP / REINFORCEMENT DETAIL",
+      "position": [
+        5650,
+        4680
+      ],
+      "height": 170
+    },
+    {
+      "text": "SYNTHETIC DEMONSTRATION - NOT FOR CONSTRUCTION",
+      "position": [
+        5650,
+        4390
+      ],
+      "height": 108
+    },
+    {
+      "text": "DEMO-A   /   ALL DIMENSIONS IN mm   /   DRAWING UNITS 1:1",
+      "position": [
+        5650,
+        -2810
+      ],
+      "height": 95
+    },
+    {
+      "text": "BAR SHAPE DIAGRAMS / SCALE 0.22",
+      "position": [
+        2250,
+        -1130
+      ],
+      "height": 110
+    },
+    {
+      "text": "DASHED: PILE OUTLINES AND COVER.   A-A: SECTION REFERENCE.",
+      "position": [
+        5650,
+        -3050
+      ],
+      "height": 85
+    }
+  ]
+}

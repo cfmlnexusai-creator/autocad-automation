@@ -22,6 +22,7 @@ from domain.models.program import EXPECTED_ENTITY_TYPE
 
 from application.services.dataset_service import DatasetStore
 from application.services.drafting_skills import skill_context
+from application.services.pile_cap_input import DATASET
 from config.settings import VERSIONS, Settings
 from domain.exceptions import AIPlanningError, DatasetError, PlanExpansionError
 from domain.models import (
@@ -58,9 +59,28 @@ def _system_prompt(prompt: str) -> str:
 SUBMIT_TOOL = "submit_drawing_plan"
 
 
-def submit_tool_definition() -> dict[str, Any]:
+def submit_tool_definition(*, pile_cap_only: bool = False) -> dict[str, Any]:
     """The terminal tool. Its schema is the plan contract itself."""
     draft_schema = PlanDraft.model_json_schema()
+    if pile_cap_only:
+        draft_schema["properties"]["operations"]["items"] = {
+            "$ref": "#/$defs/DrawPileCapDetail"
+        }
+        definitions = draft_schema.pop("$defs")
+        used = {}
+        pending = [draft_schema]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, list):
+                pending.extend(node)
+            elif isinstance(node, dict):
+                if reference := node.get("$ref"):
+                    name = reference.rsplit("/", 1)[-1]
+                    if name not in used:
+                        used[name] = definitions[name]
+                        pending.append(used[name])
+                pending.extend(node.values())
+        draft_schema["$defs"] = used
     return {
         "type": "function",
         "function": {
@@ -180,6 +200,7 @@ class DrawingPlanner:
         import time as _time
 
         started_at = _time.perf_counter()
+        prepared_detail = DATASET in self._dataset_fields(job_id)
         files_block = "\n".join(f"- {f}" for f in input_files) or "- (none provided)"
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": _system_prompt(prompt)},
@@ -216,6 +237,17 @@ class DrawingPlanner:
                 return False, feedback
 
             problems = self._pre_checks(draft, job_id, prompt)
+            if prepared_detail and not draft.requires_clarification:
+                prior_calls = orchestrator.trace.entries
+                if not any(entry["tool"] == "find_drafting_skills" and any(
+                    skill.get("id") == "pile-cap-detailing"
+                    for skill in (entry["result_preview"] or {}).get("skills", [])
+                ) for entry in prior_calls):
+                    problems.append("Discover the pile-cap-detailing skill with find_drafting_skills.")
+                if not any(entry["tool"] == "inspect_pile_cap_detail"
+                           and (entry["result_preview"] or {}).get("ok")
+                           for entry in prior_calls):
+                    problems.append("Call inspect_pile_cap_detail for the current job before submitting.")
             if problems:
                 log.warning("rejected submission: %d pre-check problem(s)", len(problems))
                 return False, {
@@ -230,8 +262,9 @@ class DrawingPlanner:
         reason, payload, _ = self._run_tools(
             orchestrator, messages, started_at,
             terminal_tools={SUBMIT_TOOL: on_submit},
-            extra_tool_defs=[submit_tool_definition()],
-            initial_tools=frozenset({"inspect_sheet", "inspect_workbook", "read_sheet_range"})
+            extra_tool_defs=[submit_tool_definition(pile_cap_only=prepared_detail)],
+            initial_tools=frozenset({"find_drafting_skills"}) if prepared_detail else
+            frozenset({"inspect_sheet", "inspect_workbook", "read_sheet_range"})
             if input_files else None,
         )
 
@@ -330,7 +363,10 @@ class DrawingPlanner:
         return accepted, self.last_attempt_stats.copy()
 
     def _planning_tools(self, job_id: str, prompt: str) -> frozenset[str]:
+        if DATASET in self._dataset_fields(job_id):
+            return frozenset({"find_drafting_skills", "inspect_pile_cap_detail"})
         allowed = PLANNING_SAFE_TOOLS
+        allowed -= {"inspect_pile_cap_detail"}
         skills = {row["id"] for row in skill_context(prompt)[1]}
         if not skills:
             allowed -= {"find_drafting_skills"}
@@ -409,6 +445,21 @@ class DrawingPlanner:
 
         if not draft.operations:
             problems.append("the plan has no operations and does not ask for clarification")
+
+        if job_id and DATASET in self._dataset_fields(job_id):
+            if (draft.units != "mm" or len(draft.operations) != 1
+                    or draft.operations[0].type != "draw_pile_cap_detail"
+                    or draft.operations[0].dataset != DATASET):
+                problems.append("Use one draw_pile_cap_detail operation on pile_cap_detail in mm. "
+                                "The source already defines the complete geometry and annotation.")
+            if (len(draft.requirements) != 1 or not draft.requirements[0].coverage
+                    or draft.requirements[0].coverage.dataset != DATASET
+                    or draft.requirements[0].coverage.mode != "at_least_one"
+                    or draft.requirements[0].coverage.entity_kinds
+                    or not draft.requirements[0].mandatory):
+                problems.append("Use one mandatory requirement with at_least_one coverage "
+                                "for the complete pile_cap_detail operation; leave entity_kinds "
+                                "unset so every authored object is verified.")
 
         wording = user_prompt.casefold()
         dimensions = [op for op in draft.operations if op.type == "add_dimension"]

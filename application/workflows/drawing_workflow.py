@@ -25,6 +25,7 @@ from typing import Callable
 
 from application.services.dataset_service import DatasetStore
 from application.services.drafting_skills import skill_context
+from application.services.pile_cap_input import prepare_pile_cap_input
 from application.services.execution_service import ExecutionService
 from application.services.plan_service import PlanService
 from config.settings import VERSIONS, Settings
@@ -137,6 +138,7 @@ class DrawingWorkflow:
             lambda: [warnings.extend(validate_input_file(p)) for p in input_files],
         )
         self._snapshot_inputs(job_dir, prompt, input_files)
+        prepare_pile_cap_input(job_id, input_files, self.datasets)
 
         clarifications: list[tuple[str, str]] = []
         rounds = 0

@@ -8,7 +8,7 @@ from pathlib import Path
 from domain.exceptions import InputValidationError
 from domain.models import NormalizedDataset, ValidationIssue, ValidationReport
 
-SUPPORTED_SUFFIXES = {".xlsx", ".xlsm", ".csv", ".json"}
+SUPPORTED_SUFFIXES = {".xlsx", ".xlsm", ".csv", ".json", ".txt", ".docx", ".xls", ".pdf", ".dxf", ".dwg", ".png", ".jpg", ".jpeg"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 
 

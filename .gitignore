@@ -36,3 +36,4 @@ autolisp/_run/
 *.sv$
 *.err
 sample-inputs
+inputs

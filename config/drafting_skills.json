@@ -1,12 +1,13 @@
 [
   {
     "id": "pile-cap-detailing",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "pile cap",
       "pilecap"
     ],
     "workflow": [
+      "When the submitted input identifies pile-cap-detail/1, inspect_pile_cap_detail and submit one draw_pile_cap_detail operation for that job dataset. All geometry, presentation and reinforcement paths come from the prepared source. Use one mandatory requirement with at_least_one coverage on the same dataset and omit entity_kinds; Python verifies the complete inventory.",
       "Distinguish native reference reproduction from input-driven drafting.",
       "Map approved concrete outline, piles, column and reinforcement groups to each named view.",
       "Ask for missing view assignments or unresolved shape authority before drafting reinforcement."
@@ -21,11 +22,13 @@
       "draw_polyline",
       "draw_circle",
       "add_dimension",
-      "draw_table_from_data"
+      "draw_table_from_data",
+      "draw_pile_cap_detail"
     ],
     "tools": [
       "check_pile_cap_parameters",
-      "query_reference_region"
+      "query_reference_region",
+      "inspect_pile_cap_detail"
     ],
     "checks": [
       "Native outline and source coordinates",
@@ -275,5 +278,65 @@
       "Acceptance fixture and versioned review"
     ],
     "status": "development-only"
+  },
+  {
+    "id": "architectural-openings",
+    "version": "1.0.0",
+    "triggers": [
+      "openings",
+      "opening register",
+      "door schedule",
+      "windows in elevation"
+    ],
+    "workflow": [
+      "Inspect the register and associated notes for the sill, width, height and horizontal reference of every opening.",
+      "Use one rectangle per opening with the source-defined anchor. For lower-left placement use corner anchoring. Map the original numeric columns directly.",
+      "Keep the source layer, units and requested view. Include labels only when requested."
+    ],
+    "required_information": [
+      "source geometry, units, placement and drawing scope"
+    ],
+    "operations": [
+      "draw_rectangles_from_data"
+    ],
+    "tools": [
+      "inspect_workbook",
+      "read_sheet_range",
+      "get_normalized_data"
+    ],
+    "checks": [
+      "Count, native geometry, layer and units match the source."
+    ],
+    "status": "input-gated"
+  },
+  {
+    "id": "mechanical-bore-layout",
+    "version": "1.0.0",
+    "triggers": [
+      "drill inspection",
+      "bore register",
+      "bore pattern",
+      "hole layout"
+    ],
+    "workflow": [
+      "Read the full shop notes as text in addition to the coordinate table. Preserve all restrictions on which geometry is shown.",
+      "Distinguish diameter from radius. Use a deterministic factor of 0.5 for a diameter-to-radius mapping where required.",
+      "Verify each native circle against its source center and specified diameter. Do not add annotation without a source requirement."
+    ],
+    "required_information": [
+      "source geometry, units, placement and drawing scope"
+    ],
+    "operations": [
+      "draw_circles_from_data"
+    ],
+    "tools": [
+      "inspect_workbook",
+      "read_sheet_range",
+      "get_normalized_data"
+    ],
+    "checks": [
+      "Count, native geometry, layer and units match the source."
+    ],
+    "status": "input-gated"
   }
 ]

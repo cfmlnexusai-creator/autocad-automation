@@ -28,6 +28,8 @@
                        (cdr (assoc "bulges" op))))
     ((= kind "draw_rectangle")
      (ai:draw-rectangle (cdr (assoc "points" op)) (cdr (assoc "layer" op))))
+    ((= kind "add_leader")
+     (ai:add-leader (cdr (assoc "points" op)) (cdr (assoc "layer" op))))
     ((= kind "draw_circle")
      (ai:draw-circle (cdr (assoc "center" op))
                      (cdr (assoc "radius" op))

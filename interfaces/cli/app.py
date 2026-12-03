@@ -545,8 +545,77 @@ def cmd_run(args: argparse.Namespace) -> int:
             auto_approve=args.yes,
             on_clarification=None if args.no_questions else ask_clarifications,
         )
+    args.generated_drawing = report.drawing_path
     print_report(report)
+    if report.outcome == "success" and report.drawing_path and not args.dry_run:
+        from domain.models import ExecutionProgram
+        from infrastructure.autocad.drawing_verifier import compare_saved_model_space
+        from infrastructure.autocad.dwg_inspector import inspect_dwg
+
+        job = settings.job_dir(job_id)
+        native = inspect_dwg(Path(report.drawing_path), settings)
+        (job / "native_entities.json").write_text(json.dumps(native, indent=2), encoding="utf-8")
+        program = ExecutionProgram.model_validate_json((job / "execution_program.json").read_bytes())
+        saved = compare_saved_model_space(program, report, native, settings.geometry_tolerance_mm)
+        (job / "saved_model_comparison.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        if not saved["passed"]:
+            print(f"  Saved drawing verification failed. See {job / 'saved_model_comparison.json'}")
+            return 2
+        print(f"  Reopened drawing verified ({saved['entities_checked']} entities).")
+        if not any(op.type == "draw_pile_cap_detail" for op in plan.operations):
+            from infrastructure.autocad.outline_preview import outline_preview
+            if outline_preview(native, job / "preview.svg"):
+                print(f"  Preview: {job / 'preview.svg'}")
+            return 0
+        from hashlib import sha256
+        from application.services.dataset_service import DatasetStore
+        from application.services.pile_cap_input import DATASET
+        from infrastructure.autocad.pile_cap_verification import read, render_preview, source_checks
+
+        dataset = DatasetStore(settings.outputs_dir).load(job_id, DATASET)
+        source_bytes = Path(dataset.source_file).read_bytes()
+        current_hash = sha256(source_bytes).hexdigest()
+        response = read(job / "response.json")
+        proof = source_checks(json.loads(source_bytes.decode("utf-8-sig")), native, response)
+        if current_hash != dataset.records[0]["sha256"]:
+            proof["passed"] = False
+            proof["issues"].append("Source changed after it was captured for planning.")
+        (job / "pile-cap-verification.json").write_text(json.dumps(proof, indent=2), encoding="utf-8")
+        if not proof["passed"]:
+            print(f"  Saved pile-cap verification failed. See {job / 'pile-cap-verification.json'}")
+            return 2
+        preview = job / "preview.svg"
+        render_preview(native, response, preview)
+        print(f"  Saved pile-cap source verification passed ({proof['entities_verified']} entities)")
+        print(f"  Preview: {preview}")
     return 0 if report.outcome == "success" else 2
+
+
+def cmd_project(args):
+    from application.services.drawing_project import history, open_project, revise
+
+    settings = Settings.load()
+    project = open_project(settings, args.project, args.input)
+    print(f"  Project {args.project}, revision {history(project)[-1]['number']}")
+    if args.history:
+        for entry in history(project):
+            print(f"  {entry['number']}  {entry['instruction']}")
+        return 0
+    while True:
+        instruction = args.prompt or input("  Next drawing change (Enter to finish): ").strip()
+        if not instruction:
+            return 0
+        try:
+            drawing = revise(settings, project, instruction, args.yes)
+        except CadAutomationError as exc:
+            if args.prompt:
+                raise
+            print(f"  {exc.message}")
+            continue
+        if drawing:
+            print(f"  Verified revision: {drawing}")
+        if args.prompt:
+            return 0
 
 
 def cmd_interactive(args: argparse.Namespace) -> int:
@@ -563,7 +632,21 @@ def cmd_interactive(args: argparse.Namespace) -> int:
         print(f"  files in inputs/: {', '.join(available)}")
 
     try:
-        raw = input("\n  Enter input file path:\n  > ").strip().strip('"')
+        print("  1 Create project   2 Continue project   3 Open existing DWG   4 Revision history   5 Exit")
+        choice = input("  Choose an option, or enter input file paths: ").strip()
+        if choice == "5":
+            return 0
+        project_name = None
+        if choice in {"1","2","3","4"}:
+            project_name = input("  Project name: ").strip()
+            if choice != "1":
+                return cmd_project(argparse.Namespace(project=project_name, prompt=None, yes=False,
+                    history=choice=="4", input=input("  Existing DWG path: ").strip().strip('"') if choice=="3" else None))
+            from application.services.drawing_project import project_path, history
+            if history(project_path(settings, project_name)):
+                print("  A project with that name already exists.")
+                return 1
+        raw = input("  Input file paths (separate paths with |): ").strip() if choice=="1" else choice
         prompt = input("\n  Describe your drawing requirements:\n  > ").strip()
     except EOFError:
         print("  no terminal available")
@@ -573,22 +656,28 @@ def cmd_interactive(args: argparse.Namespace) -> int:
         print("  both an input file and a description are required")
         return 1
 
-    path = Path(raw)
-    if not path.is_file():
-        candidate = settings.inputs_dir / raw
-        if candidate.is_file():
-            path = candidate
-        else:
-            print(f"  file not found: {raw}")
+    paths = []
+    for entry in raw.split("|"):
+        name = entry.strip().strip('"')
+        path = Path(name)
+        if not path.is_file():
+            path = settings.inputs_dir / name
+        if not path.is_file():
+            print(f"  file not found: {name}")
             return 1
+        paths.append(str(path))
 
-    args.input = [str(path)]
+    args.input = paths
     args.prompt = prompt
     args.name = None
     args.dry_run = False
     args.yes = False
     args.no_questions = False
-    return cmd_run(args)
+    status = cmd_run(args)
+    if status == 0 and project_name:
+        return cmd_project(argparse.Namespace(project=project_name, input=args.generated_drawing,
+                           prompt=None, yes=False, history=False))
+    return status
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
@@ -659,6 +748,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--dry-run", action="store_true", help="do not open AutoCAD")
     p_run.add_argument("--yes", action="store_true", help="skip the approval prompt")
     p_run.set_defaults(func=cmd_run)
+
+    project = sub.add_parser("project", help="open or resume an existing drawing project")
+    project.add_argument("project")
+    project.add_argument("--input", help="initial source DWG for a new project")
+    project.add_argument("--prompt", help="one follow-up instruction; omit for conversation")
+    project.add_argument("--history", action="store_true")
+    project.add_argument("--yes", action="store_true")
+    project.set_defaults(func=cmd_project)
 
     p_validate = sub.add_parser("validate", help="validate a saved plan; no AI, no AutoCAD")
     p_validate.add_argument("--plan", required=True)

@@ -32,6 +32,7 @@ PLANNING_SAFE_TOOLS: frozenset[str] = frozenset(
         "find_drafting_skills",
         "query_reference_region",
         "check_pile_cap_parameters",
+        "inspect_pile_cap_detail",
     }
 )
 
