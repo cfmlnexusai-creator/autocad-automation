@@ -1,0 +1,1 @@
+Draw the three openings in elevation from the register. Follow the placement, sizes and layer given in the document. Show just the opening outlines.

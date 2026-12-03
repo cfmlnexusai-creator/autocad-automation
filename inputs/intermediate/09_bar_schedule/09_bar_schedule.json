@@ -1,0 +1,40 @@
+{
+  "units": "mm",
+  "bars": [
+    {
+      "mark": "01",
+      "diameter": 12,
+      "quantity": 8,
+      "cut_length": 1200,
+      "shape_code": "00"
+    },
+    {
+      "mark": "02",
+      "diameter": 16,
+      "quantity": 10,
+      "cut_length": 1800,
+      "shape_code": "00"
+    },
+    {
+      "mark": "03",
+      "diameter": 12,
+      "quantity": 6,
+      "cut_length": 1500,
+      "shape_code": "00"
+    },
+    {
+      "mark": "04",
+      "diameter": 20,
+      "quantity": 4,
+      "cut_length": 2200,
+      "shape_code": "00"
+    },
+    {
+      "mark": "05",
+      "diameter": 16,
+      "quantity": 12,
+      "cut_length": 2000,
+      "shape_code": "00"
+    }
+  ]
+}

@@ -103,3 +103,37 @@
                             ",\"start_angle\":" (ai:num (ai:rad->deg (cdr (assoc 50 ed))))
                             ",\"end_angle\":" (ai:num (ai:rad->deg (cdr (assoc 51 ed))))
                             "}"))))))
+
+;; An ellipse or elliptical arc. The caller supplies the centre, the major-axis
+;; vector relative to that centre, the minor/major ratio and the start and end
+;; parameters in degrees (0 and 360 for a full ellipse). Parameters are echoed
+;; back in degrees; DXF stores radians.
+(defun ai:draw-ellipse (center major ratio start-deg end-deg lay / bad e ed)
+  (cond
+    ((setq bad (ai:check-layer lay)) bad)
+    ((not (ai:point-p center)) (ai:err "draw_ellipse needs a centre point"))
+    ((not (ai:point-p major)) (ai:err "draw_ellipse needs a major axis vector"))
+    ((zerop (distance '(0.0 0.0) (ai:p2 major)))
+     (ai:err "draw_ellipse needs a non-zero major axis"))
+    ((not (and (numberp ratio) (> ratio 0.0) (<= ratio 1.0)))
+     (ai:err "draw_ellipse needs a minor/major ratio in (0,1]"))
+    ((not (entmake (list (cons 0 "ELLIPSE")
+                         (cons 100 "AcDbEntity")
+                         (cons 8 lay)
+                         (cons 100 "AcDbEllipse")
+                         (cons 10 (ai:p3 center))
+                         (cons 11 (ai:p3 major))
+                         (cons 210 (list 0.0 0.0 1.0))
+                         (cons 40 (float ratio))
+                         (cons 41 (ai:deg->rad start-deg))
+                         (cons 42 (ai:deg->rad end-deg)))))
+     (ai:err "entmake ELLIPSE failed"))
+    (t
+     (setq e (entlast) ed (entget e))
+     (list (ai:echo (cdr (assoc 5 ed)) "ELLIPSE" (cdr (assoc 8 ed))
+                    (strcat "{\"center\":" (ai:jpt (cdr (assoc 10 ed)))
+                            ",\"major_axis\":" (ai:jpt (cdr (assoc 11 ed)))
+                            ",\"ratio\":" (ai:num (cdr (assoc 40 ed)))
+                            ",\"start_param\":" (ai:num (ai:rad->deg (cdr (assoc 41 ed))))
+                            ",\"end_param\":" (ai:num (ai:rad->deg (cdr (assoc 42 ed))))
+                            "}"))))))

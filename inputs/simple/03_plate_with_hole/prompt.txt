@@ -1,0 +1,1 @@
+Draw the rectangular plate outline and every circular hole using the supplied coordinates and diameters. Use GEOMETRY for the outline and HOLES for the holes.

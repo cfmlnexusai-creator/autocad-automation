@@ -22,6 +22,14 @@ PrimitiveKind = Literal[
     "add_text",
     "add_dimension",
     "add_leader",
+    "draw_ellipse",
+    "add_mtext",
+    "add_hatch",
+    "add_radial_dimension",
+    "add_angular_dimension",
+    "add_ordinate_dimension",
+    "define_block",
+    "insert_block",
 ]
 
 #: Entities each primitive is expected to create in the drawing.
@@ -35,6 +43,16 @@ ENTITIES_PER_PRIMITIVE: dict[str, int] = {
     "add_text": 1,
     "add_dimension": 1,
     "add_leader": 1,
+    "draw_ellipse": 1,
+    "add_mtext": 1,
+    "add_hatch": 1,
+    "add_radial_dimension": 1,
+    "add_angular_dimension": 1,
+    "add_ordinate_dimension": 1,
+    # A definition lives in the block table, not in model space. Insertions of
+    # it are the entities, and they are counted where they are placed.
+    "define_block": 0,
+    "insert_block": 1,
 }
 
 #: DXF entity type each primitive must produce, checked after execution.
@@ -47,6 +65,13 @@ EXPECTED_ENTITY_TYPE: dict[str, str] = {
     "add_text": "TEXT",
     "add_dimension": "DIMENSION",
     "add_leader": "LEADER",
+    "draw_ellipse": "ELLIPSE",
+    "add_mtext": "MTEXT",
+    "add_hatch": "HATCH",
+    "add_radial_dimension": "DIMENSION",
+    "add_angular_dimension": "DIMENSION",
+    "add_ordinate_dimension": "DIMENSION",
+    "insert_block": "INSERT",
 }
 
 

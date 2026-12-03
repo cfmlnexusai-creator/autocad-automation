@@ -1,0 +1,1 @@
+Draw a closed rectangular plate outline using the supplied origin, width and height. Use layer GEOMETRY. Do not add any other geometry.

@@ -64,7 +64,7 @@
   },
   {
     "id": "reinforcement-shapes",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "rebar hooks",
       "reinforcement bar shape",
@@ -73,24 +73,28 @@
     ],
     "workflow": [
       "Read the governing shape definition and true bend geometry.",
-      "Use supplied paths and arcs. Flag ambiguous shape codes."
+      "Use supplied paths and arcs. Flag ambiguous shape codes.",
+      "Draw a bar shape as one connected polyline, with a bulge on each bent segment so the bend radius is real geometry rather than a mitred corner.",
+      "For a bar set at a spacing, give the bar shape once to array_pattern and state the spacing rule. The approved spacing is then a declared parameter that verification can check, instead of being buried in coordinates."
     ],
     "required_information": [
       "authoritative schedule and bend geometry"
     ],
     "operations": [
       "draw_polyline",
-      "draw_arc"
+      "draw_arc",
+      "array_pattern"
     ],
     "tools": [],
     "checks": [
-      "Connected shape and source length"
+      "Connected shape and source length",
+      "Bar count and the approved spacing between adjacent bars"
     ],
     "status": "input-gated"
   },
   {
     "id": "structural-sections",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "structural section",
       "reinforcement section",
@@ -98,7 +102,9 @@
     ],
     "workflow": [
       "Use the approved cut plane and section-specific member and bar assignments.",
-      "Label the cut and verify against the approved section."
+      "Label the cut and verify against the approved section.",
+      "Hatch the cut concrete or steel with add_hatch, listing voids and ducts as islands so they are subtracted from the fill.",
+      "Place the section flag as a block with attributes so the mark on the plan and the mark on the section come from the same slot."
     ],
     "required_information": [
       "approved cut plane and section details"
@@ -106,11 +112,16 @@
     "operations": [
       "draw_polyline",
       "draw_circle",
-      "add_dimension"
+      "add_dimension",
+      "add_hatch",
+      "define_block",
+      "insert_block",
+      "array_pattern"
     ],
     "tools": [],
     "checks": [
-      "Cut location and annotation"
+      "Cut location and annotation",
+      "Filled area equals the cut region less its voids"
     ],
     "status": "input-gated"
   },
@@ -162,60 +173,87 @@
   },
   {
     "id": "advanced-geometry",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "connected path",
       "polyline bulges",
-      "curved profile"
+      "curved profile",
+      "ellipse",
+      "elliptical",
+      "regular polygon",
+      "hexagon",
+      "slot"
     ],
     "workflow": [
       "Use supplied vertices, curvature and closure.",
-      "Check path continuity and curve direction."
+      "Check path continuity and curve direction.",
+      "Use draw_ellipse for an elliptical feature, with the major and minor axis lengths and a rotation. Do not approximate it with a polyline.",
+      "Use draw_polygon for a regular polygon. Inscribed measures to a vertex; not inscribed measures across the flats, which is the across-flats size of a nut or a machined boss.",
+      "Draw a slot as one closed polyline whose end segments carry a bulge of 1.0, so each end is a true semicircle rather than two tangent arcs."
     ],
     "required_information": [
       "source path geometry"
     ],
     "operations": [
       "draw_polyline",
-      "draw_arc"
+      "draw_arc",
+      "draw_ellipse",
+      "draw_polygon"
     ],
     "tools": [
       "calculate_intersection",
-      "calculate_bounding_box"
+      "calculate_bounding_box",
+      "calculate_rectangle_vertices"
     ],
     "checks": [
-      "Closure, vertices and sweep"
+      "Closure, vertices and sweep",
+      "Axis lengths, ratio and rotation of an elliptical feature"
     ],
-    "status": "partial"
+    "status": "available"
   },
   {
     "id": "drawing-annotation",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "drawing annotation",
       "dimension chain",
-      "engineering callout"
+      "engineering callout",
+      "general notes",
+      "radius dimension",
+      "diameter dimension",
+      "angular dimension",
+      "multi-line note"
     ],
     "workflow": [
       "Bind labels and dimensions to approved source geometry.",
-      "Flag unavailable native annotation types."
+      "Use add_dimension for a linear or aligned size, displaced perpendicular to the edge it measures.",
+      "Use add_radial_dimension for a circular feature, with kind radius or diameter, the centre, the radius and the angle the leader attaches at. A diameter stated on a radius dimension is a reporting error, not a presentation choice.",
+      "Use add_angular_dimension for an included angle between two legs, and add_ordinate_dimension for a position from the drawing origin.",
+      "Use add_mtext for a note of more than one line; put real newlines in the text and set a width to wrap it. Keep add_text for single-line labels where justification matters."
     ],
     "required_information": [
-      "approved annotation conventions"
+      "approved annotation conventions",
+      "the feature each dimension measures"
     ],
     "operations": [
       "add_dimension",
-      "add_text"
+      "add_text",
+      "add_mtext",
+      "add_leader",
+      "add_radial_dimension",
+      "add_angular_dimension",
+      "add_ordinate_dimension"
     ],
     "tools": [],
     "checks": [
-      "Text, measured geometry and placement"
+      "Text, measured geometry and placement",
+      "Each dimension measures the size it states"
     ],
-    "status": "partial"
+    "status": "available"
   },
   {
     "id": "sheet-composition",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "sheet composition",
       "paper space",
@@ -223,17 +261,28 @@
     ],
     "workflow": [
       "Identify the approved layout template and source view boundaries.",
-      "Report any unsupported layout or viewport creation needs."
+      "Compose the sheet in model space: a drawn border, a title block built from lines and labelled text, and each view at its stated position.",
+      "Place a title block or a revision panel as a block with attributes when the same panel recurs, so the labels are slots rather than loose text.",
+      "Report that paper-space layouts and viewports are not created as operations, and say which parts of the request that affects."
     ],
     "required_information": [
       "approved template, viewport and plot standards"
     ],
-    "operations": [],
+    "operations": [
+      "draw_line",
+      "draw_rectangle",
+      "add_text",
+      "add_mtext",
+      "define_block",
+      "insert_block",
+      "draw_table_from_data"
+    ],
     "tools": [],
     "checks": [
-      "Sheet scale and native layout"
+      "Sheet scale and native layout",
+      "Border, title block and view positions against the approved sheet"
     ],
-    "status": "inspection-only"
+    "status": "partial"
   },
   {
     "id": "drawing-verification",
@@ -281,7 +330,7 @@
   },
   {
     "id": "architectural-openings",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "openings",
       "opening register",
@@ -291,13 +340,20 @@
     "workflow": [
       "Inspect the register and associated notes for the sill, width, height and horizontal reference of every opening.",
       "Use one rectangle per opening with the source-defined anchor. For lower-left placement use corner anchoring. Map the original numeric columns directly.",
-      "Keep the source layer, units and requested view. Include labels only when requested."
+      "Keep the source layer, units and requested view. Include labels only when requested.",
+      "Hatch a wall with add_hatch and list each opening as an island, so an opening is a real void in the fill rather than a line drawn over it.",
+      "Place door, window and grid markers as blocks with attributes, placed per record with insert_blocks_from_data where the register supplies positions and marks."
     ],
     "required_information": [
       "source geometry, units, placement and drawing scope"
     ],
     "operations": [
-      "draw_rectangles_from_data"
+      "draw_rectangles_from_data",
+      "add_hatch",
+      "define_block",
+      "insert_block",
+      "insert_blocks_from_data",
+      "array_pattern"
     ],
     "tools": [
       "inspect_workbook",
@@ -311,7 +367,7 @@
   },
   {
     "id": "mechanical-bore-layout",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "triggers": [
       "drill inspection",
       "bore register",
@@ -321,13 +377,19 @@
     "workflow": [
       "Read the full shop notes as text in addition to the coordinate table. Preserve all restrictions on which geometry is shown.",
       "Distinguish diameter from radius. Use a deterministic factor of 0.5 for a diameter-to-radius mapping where required.",
-      "Verify each native circle against its source center and specified diameter. Do not add annotation without a source requirement."
+      "Verify each native circle against its source center and specified diameter. Do not add annotation without a source requirement.",
+      "For a bolt circle or a regular hole pattern with no coordinate table, use array_pattern with a polar or rectangular rule rather than one circle per hole.",
+      "Dimension a bore with add_radial_dimension, kind diameter, when the source states a diameter."
     ],
     "required_information": [
       "source geometry, units, placement and drawing scope"
     ],
     "operations": [
-      "draw_circles_from_data"
+      "draw_circles_from_data",
+      "array_pattern",
+      "add_radial_dimension",
+      "draw_ellipse",
+      "draw_polygon"
     ],
     "tools": [
       "inspect_workbook",
@@ -338,5 +400,239 @@
       "Count, native geometry, layer and units match the source."
     ],
     "status": "input-gated"
+  },
+  {
+    "id": "repeated-components",
+    "version": "1.0.0",
+    "triggers": [
+      "equal spacing",
+      "at centres",
+      "bolt circle",
+      "bar spacing",
+      "stirrups",
+      "links at",
+      "repeated pattern",
+      "rectangular array",
+      "polar array",
+      "equally spaced"
+    ],
+    "workflow": [
+      "Identify the one shape that repeats and the rule that distributes it: rows and columns at a spacing, a sweep about a centre, or a count along a path.",
+      "Submit one array_pattern operation carrying the shape and the rule. Python computes every placement, so the spacing stays a stated parameter that can be checked against the request.",
+      "Use a full 360 degree sweep for a closed bolt circle; a partial sweep puts the first and last item on the ends of the sweep.",
+      "Where the source file lists the positions instead of a spacing, use the matching *_from_data operation and not an array.",
+      "Never write one operation per repeat: the count and the spacing then exist only as coordinates and no rule can verify them."
+    ],
+    "required_information": [
+      "the repeating component",
+      "the approved spacing, count or sweep",
+      "the start position"
+    ],
+    "operations": [
+      "array_pattern",
+      "draw_circles_from_data",
+      "insert_blocks_from_data"
+    ],
+    "tools": [
+      "calculate_grid_positions",
+      "calculate_distance",
+      "get_supported_operations"
+    ],
+    "checks": [
+      "Count equals the approved count",
+      "Adjacent placements are at the approved spacing",
+      "No two placements share a position"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "region-hatching",
+    "version": "1.0.0",
+    "triggers": [
+      "hatch",
+      "hatching",
+      "section fill",
+      "solid fill",
+      "poche",
+      "shade the",
+      "cross hatch"
+    ],
+    "workflow": [
+      "Establish the closed boundary of the region, and every opening inside it that must not be filled.",
+      "Submit one add_hatch with the boundary points and each opening as an island. Pattern SOLID gives a solid fill; any other name is a predefined AutoCAD pattern.",
+      "Scale the pattern to the drawing units: a pattern scale left at 1 in a millimetre drawing fills the region solid.",
+      "Do not draw a fill as closely spaced lines. The area of a hatch is checked against the boundary, and a line pattern proves nothing."
+    ],
+    "required_information": [
+      "the closed boundary",
+      "openings to exclude",
+      "the required pattern and scale"
+    ],
+    "operations": [
+      "add_hatch",
+      "draw_polyline"
+    ],
+    "tools": [
+      "calculate_bounding_box",
+      "calculate_rectangle_vertices"
+    ],
+    "checks": [
+      "The filled area equals the boundary area less its islands",
+      "Loop count equals one plus the number of openings"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "symbols-and-attributes",
+    "version": "1.0.0",
+    "triggers": [
+      "grid bubble",
+      "member mark",
+      "level marker",
+      "section marker",
+      "block with attributes",
+      "tag symbol",
+      "drawing symbol",
+      "title block"
+    ],
+    "workflow": [
+      "Define the symbol once with define_block, positioning its geometry about the insertion point and giving each label an attribute with a tag.",
+      "Keep definition geometry unlayered so an insertion takes the layer it is placed on, which is the drafting convention for symbols.",
+      "Place it with insert_block for a stated position, or with insert_blocks_from_data to place one per source record and fill the attributes from named fields.",
+      "Redefining an existing block would change every insertion already placed, so an existing definition is left alone; use a new name when the symbol itself must change.",
+      "Every attribute tag supplied must exist on the symbol. A silently ignored tag leaves an unlabelled marker in the drawing."
+    ],
+    "required_information": [
+      "the symbol geometry and its label slots",
+      "the positions and the value of each label"
+    ],
+    "operations": [
+      "define_block",
+      "insert_block",
+      "insert_blocks_from_data",
+      "array_pattern"
+    ],
+    "tools": [
+      "get_normalized_data",
+      "get_supported_operations"
+    ],
+    "checks": [
+      "Each insertion names the defined block",
+      "Every attribute carries the value from its source field"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "architectural-plans",
+    "version": "1.0.0",
+    "triggers": [
+      "floor plan",
+      "ground floor",
+      "wall layout",
+      "room layout",
+      "setting out plan",
+      "architectural plan",
+      "general arrangement"
+    ],
+    "workflow": [
+      "Establish the setting-out grid and the datum the plan is measured from before any wall is drawn, and keep every later coordinate on it.",
+      "Draw a wall as its two faces, as a closed outline of the wall run, so its thickness is real geometry. Hatch it with add_hatch and list each opening as an island.",
+      "Place doors, windows and grid references as blocks with attributes, one per register record with insert_blocks_from_data where the source supplies positions and marks.",
+      "Dimension the grid and the overall extents in both directions, each displaced outside the geometry it measures.",
+      "Where the source gives room areas or schedules, draw them with draw_table_from_data rather than assembling text.",
+      "Ask for the wall thickness, the datum or the opening sizes when they are not supplied. Do not assume a standard thickness."
+    ],
+    "required_information": [
+      "setting-out grid and datum",
+      "wall runs and thicknesses",
+      "opening positions, widths and sill heights",
+      "units and drawing scale"
+    ],
+    "operations": [
+      "draw_polyline",
+      "draw_rectangle",
+      "draw_lines_from_data",
+      "draw_grid_from_data",
+      "add_hatch",
+      "define_block",
+      "insert_block",
+      "insert_blocks_from_data",
+      "add_dimension",
+      "add_text",
+      "add_mtext",
+      "draw_table_from_data"
+    ],
+    "tools": [
+      "inspect_workbook",
+      "read_sheet_range",
+      "get_normalized_data",
+      "calculate_grid_positions",
+      "calculate_intersection"
+    ],
+    "checks": [
+      "Grid positions and overall extents against the source",
+      "One opening per register record, each subtracted from the wall fill",
+      "Every label carries the mark from its source field"
+    ],
+    "status": "input-gated"
+  },
+  {
+    "id": "general-drafting",
+    "version": "1.0.0",
+    "triggers": [
+      "draw",
+      "drawing",
+      "detail",
+      "layout",
+      "plan",
+      "elevation",
+      "sketch",
+      "diagram"
+    ],
+    "workflow": [
+      "Create every layer before anything is drawn on it, and keep geometry, annotation and dimensions on separate layers.",
+      "Take every dimension from the supplied information. State what is missing instead of assuming a value.",
+      "Where the source file holds the geometry, use the matching *_from_data operation so the coordinates come from the client's own values and not from the plan text.",
+      "Where one component repeats, use array_pattern and state the rule.",
+      "Do the arithmetic with the calculate_* tools, not in prose.",
+      "Write one checkable requirement per thing that was asked for, so each can be verified on its own against the finished drawing.",
+      "Consult get_supported_operations before reaching for geometry you are unsure of; what is not listed is not available."
+    ],
+    "required_information": [
+      "the geometry to draw",
+      "units",
+      "drawing scope"
+    ],
+    "operations": [
+      "create_layer",
+      "draw_line",
+      "draw_polyline",
+      "draw_rectangle",
+      "draw_circle",
+      "draw_arc",
+      "draw_ellipse",
+      "draw_polygon",
+      "add_text",
+      "add_mtext",
+      "add_leader",
+      "add_dimension",
+      "add_hatch",
+      "array_pattern"
+    ],
+    "tools": [
+      "get_supported_operations",
+      "get_drawing_standards",
+      "validate_drawing_plan",
+      "calculate_distance",
+      "calculate_midpoint",
+      "calculate_offset",
+      "calculate_bounding_box"
+    ],
+    "checks": [
+      "Every requirement has an operation that serves it",
+      "Native geometry matches the approved plan",
+      "No entity on a layer that was not declared"
+    ],
+    "status": "available"
   }
 ]

@@ -1,0 +1,1 @@
+One closed polyline with three vertices.

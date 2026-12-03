@@ -1,0 +1,1 @@
+One closed rectangle and one circle centered (80,50), radius 15.

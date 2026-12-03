@@ -1,0 +1,1 @@
+One rectangle, six radius-10 circles, two overall dimensions 300 and 180.

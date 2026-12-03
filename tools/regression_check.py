@@ -28,7 +28,11 @@ from pydantic import TypeAdapter
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from application.services.dataset_service import DatasetStore  # noqa: E402
-from application.services.drafting_skills import load_skills, skill_context  # noqa: E402
+from application.services.drafting_skills import (  # noqa: E402
+    load_skills,
+    select_skills,
+    skill_context,
+)
 from application.services.pile_cap_input import DATASET as PILE_CAP_DATASET, prepare_pile_cap_input  # noqa: E402
 from application.services.execution_service import ExecutionService  # noqa: E402
 from application.services.plan_service import PlanService  # noqa: E402
@@ -45,7 +49,11 @@ from infrastructure.ai.tool_orchestrator import (  # noqa: E402
     IDENTICAL_CALL_LIMIT, TRANSIENT_ERROR_CODES, ToolOrchestrator,
 )
 from domain.models.operations import PRIMITIVE_KINDS_BY_OPERATION  # noqa: E402
-from domain.models.program import ENTITIES_PER_PRIMITIVE  # noqa: E402
+from domain.models.program import (  # noqa: E402
+    ENTITIES_PER_PRIMITIVE,
+    EXPECTED_ENTITY_TYPE,
+)
+from infrastructure.autocad.executor import LIBRARY_FILES  # noqa: E402
 from domain.models.requirements import PRIMITIVE_KIND_SYNONYMS  # noqa: E402
 from domain.models import (  # noqa: E402
     CoverageSpec,
@@ -85,6 +93,25 @@ def _error_classes():
 
 PASSED: list[str] = []
 FAILED: list[tuple[str, str]] = []
+
+
+#: The AutoLISP sources the registry has to agree with. Read once, so a new
+#: primitive kind that nothing dispatches cannot pass the suite.
+_AUTOLISP = Path(__file__).resolve().parents[1] / "autolisp"
+RUNNER_SOURCE = (_AUTOLISP / "core" / "runner.lsp").read_text(encoding="utf-8")
+LOADER_SOURCE = (_AUTOLISP / "loader.lsp").read_text(encoding="utf-8")
+
+
+def _ok(action) -> bool:
+    """True when the action completes, False when it is rejected.
+
+    Used to assert that a bad capability input is refused rather than drawn.
+    """
+    try:
+        action()
+    except Exception:
+        return False
+    return True
 
 
 def check(label: str, condition: bool, detail: str = "") -> None:
@@ -1400,6 +1427,57 @@ EVERY_OPERATION = DrawingPlan(
          "dataset": "cols", "origin": [0, 0],
          "columns": [{"field": "tag", "heading": "TAG"}],
          "text_height": 10, "layer": "V", "satisfies": ["R1"]},
+        {"id": "draw_ellipse", "type": "draw_ellipse", "layer": "V",
+         "center": [0, 0], "major_axis_length": 100, "minor_axis_length": 50,
+         "rotation": 30, "satisfies": ["R1"]},
+        {"id": "draw_polygon", "type": "draw_polygon", "layer": "V",
+         "center": [0, 0], "sides": 6, "radius": 20, "satisfies": ["R1"]},
+        {"id": "add_mtext", "type": "add_mtext", "layer": "V", "position": [0, 0],
+         "text": "NOTE 1\nNOTE 2", "height": 10, "width": 200, "satisfies": ["R1"]},
+        {"id": "add_hatch", "type": "add_hatch", "layer": "V",
+         "points": [[0, 0], [100, 0], [100, 80], [0, 80]],
+         "islands": [[[20, 20], [40, 20], [40, 40], [20, 40]]],
+         "pattern": "ANSI31", "scale": 2, "satisfies": ["R1"]},
+        {"id": "add_radial_dimension", "type": "add_radial_dimension", "layer": "V",
+         "kind": "diameter", "center": [0, 0], "radius": 25, "angle": 45,
+         "satisfies": ["R1"]},
+        {"id": "add_angular_dimension", "type": "add_angular_dimension", "layer": "V",
+         "vertex": [0, 0], "point_1": [100, 0], "point_2": [0, 100],
+         "text_point": [40, 40], "satisfies": ["R1"]},
+        {"id": "add_ordinate_dimension", "type": "add_ordinate_dimension", "layer": "V",
+         "axis": "x", "feature": [250, 100], "leader": [290, 160], "satisfies": ["R1"]},
+        {"id": "define_block", "type": "define_block", "name": "V_TAG",
+         "items": [{"item": "circle", "center": [0, 0], "radius": 10},
+                   {"item": "attribute", "position": [0, -4], "tag": "MARK",
+                    "default": "X", "height": 7}],
+         "satisfies": ["R1"]},
+        {"id": "insert_block", "type": "insert_block", "layer": "V", "name": "V_TAG",
+         "position": [500, 0], "attributes": [{"tag": "MARK", "value": "A"}],
+         "satisfies": ["R1"]},
+        {"id": "insert_blocks_from_data", "type": "insert_blocks_from_data",
+         "layer": "V", "name": "V_TAG", "dataset": "cols", "x_field": "x",
+         "y_field": "y", "attribute_fields": {"MARK": "tag"}, "satisfies": ["R1"]},
+        {"id": "array_pattern.circle", "type": "array_pattern", "layer": "V",
+         "shape": {"shape": "circle", "center": [0, 0], "radius": 8},
+         "placement": {"pattern": "rectangular", "rows": 2, "columns": 3,
+                       "row_spacing": 100, "column_spacing": 150},
+         "satisfies": ["R1"]},
+        {"id": "array_pattern.polyline", "type": "array_pattern", "layer": "V",
+         "shape": {"shape": "polyline", "points": [[0, 0], [60, 0], [60, 40]],
+                   "closed": False},
+         "placement": {"pattern": "path", "points": [[0, 500], [900, 500]],
+                       "count": 7, "include_ends": True},
+         "satisfies": ["R1"]},
+        {"id": "array_pattern.text", "type": "array_pattern", "layer": "V",
+         "shape": {"shape": "text", "position": [0, 0], "text": "T", "height": 9},
+         "placement": {"pattern": "polar", "center": [0, 0], "count": 8,
+                       "fill_angle": 360, "rotate_items": True},
+         "satisfies": ["R1"]},
+        {"id": "array_pattern.block", "type": "array_pattern", "layer": "V",
+         "shape": {"shape": "block", "name": "V_TAG", "position": [0, 900]},
+         "placement": {"pattern": "rectangular", "rows": 1, "columns": 4,
+                       "column_spacing": 120},
+         "satisfies": ["R1"]},
     ],
 )
 emitted: dict[str, set[str]] = {}
@@ -1426,7 +1504,10 @@ check("the same pile-cap operation adds the supplied bar in the second variation
       and any(p.params.get("points") == [[0, 0], [5000, 0], [5000, 4100], [0, 4100]]
               for p in variation.primitives))
 for primitive in program.primitives:
-    emitted.setdefault(primitive.plan_operation_id, set()).add(primitive.kind)
+    # The fixture names an operation after its type, with ".<variant>" when one
+    # type needs several payloads to cover what it can emit.
+    operation_type = primitive.plan_operation_id.split(".")[0]
+    emitted.setdefault(operation_type, set()).add(primitive.kind)
 check("every operation type was exercised",
       set(emitted) == set(PRIMITIVE_KINDS_BY_OPERATION),
       str(set(PRIMITIVE_KINDS_BY_OPERATION) - set(emitted)))
@@ -2151,9 +2232,21 @@ check("a width the user asked for and did not get is caught", not wrong_report.p
 section("12. Engineering drafting")
 context, selected = skill_context("Reproduce the pile cap from the reference drawing.")
 check("runtime selects relevant skills and records their exact versions",
-      {item["id"] for item in selected} == {"pile-cap-detailing", "drawing-understanding"}
+      # The two family-specific skills must be selected, general-drafting may
+      # accompany them, and an unrelated family must not appear.
+      {item["id"] for item in selected}
+      == {"pile-cap-detailing", "drawing-understanding", "general-drafting"}
       and all(len(item["sha256"]) == 64 for item in selected)
       and "sheet-composition" not in context)
+check("a specific skill always outranks the general one",
+      [skill.id for skill in select_skills("hatch the cut concrete in the section")][0]
+      == "region-hatching")
+check("an ordinary drafting request still selects a procedure",
+      [skill.id for skill in
+       select_skills("draw a mounting plate with four bolt holes")] == ["general-drafting"])
+check("skill selection is capped so discovery never returns the catalogue",
+      len(select_skills("draw the floor plan detail elevation layout with "
+                        "hatch, grid bubbles, bolt circle and bar spacing")) <= 3)
 check("declared runtime operations are present in the operation registry",
       all(set(skill.operations) <= set(SUPPORTED_OPERATIONS) for skill in load_skills()))
 curve = geometry_plan().model_dump()
@@ -2241,6 +2334,274 @@ with TemporaryDirectory() as folder:
     drawing.saveas(root / "part.dxf")
     row = reader_for(root / "part.dxf").rows(root / "part.dxf", "*Model_Space")[1]
     check("DXF preserves native circle type and radius group", row[1] == "CIRCLE" and [40, 6.0] in json.loads(row[3]))
+
+section("13. General CAD capabilities")
+
+from domain.geometry import (  # noqa: E402
+    points_along_path, polar_array_angles, polygon_area, polygon_vertices,
+    point_on_circle, rectangular_array_offsets,
+)
+from infrastructure.autocad.adapter import _echo_geometry  # noqa: E402
+from infrastructure.autocad.drawing_verifier import _compare_geometry  # noqa: E402
+
+
+def capability_plan(operations, datasets=None):
+    """One plan carrying the given operations, with nothing else to interfere."""
+    return DrawingPlan.model_validate({
+        "job_id": JOB, "drawing_name": "Capability", "datasets": datasets or [],
+        "planner": {"mode": "replay", "prompt_version": "x", "tool_schema_version": "x"},
+        "output": {"dwg_name": "c.dwg"},
+        "requirements": [{"id": "R1", "text": "draw the capability"}],
+        "operations": [{"id": "L", "type": "create_layer", "name": "C"}] + operations,
+    })
+
+
+def primitives_of(operations, datasets=None, kinds=None):
+    program = expand_plan(capability_plan(operations, datasets),
+                          datasets and {"cols": COLUMNS_DATA} or {},
+                          SETTINGS.standards())
+    return [p for p in program.primitives if kinds is None or p.kind in kinds]
+
+
+def roundtrip(primitive):
+    """Dry-run echo -> verification, the way the pipeline runs it offline.
+
+    This is what proves the expansion, the echo and the comparison all agree on
+    the same contract. A capability whose verification silently checks nothing
+    passes a drawn-entity count and fails here.
+    """
+    echo = _echo_geometry(primitive.kind, primitive.params, primitive.derivation)
+    return echo, _compare_geometry(primitive.kind, primitive.params, echo,
+                                   1e-3, primitive.derivation)
+
+
+# ---- geometry arithmetic, independent of any drawing --------------------- #
+hexagon = polygon_vertices([0, 0], 100, 6, 0, inscribed=True)
+check("an inscribed polygon puts every vertex on the radius",
+      len(hexagon) == 6
+      and all(abs((x * x + y * y) ** 0.5 - 100) < 1e-9 for x, y in hexagon))
+flats = polygon_vertices([0, 0], 100, 6, 0, inscribed=False)
+check("a circumscribed polygon measures across the flats",
+      abs(((flats[0][0] + flats[1][0]) / 2) ** 2
+          + ((flats[0][1] + flats[1][1]) / 2) ** 2 - 100 ** 2) < 1e-6)
+check("boundary area subtracts nothing it was not given",
+      polygon_area([[0, 0], [100, 0], [100, 80], [0, 80]]) == 8000.0)
+check("a full polar array does not place two items at the same angle",
+      polar_array_angles(4) == [0.0, 90.0, 180.0, 270.0])
+check("a partial polar sweep places items on both ends of the sweep",
+      polar_array_angles(3, 180.0) == [0.0, 90.0, 180.0])
+check("path placements follow arc length around a corner",
+      points_along_path([[0, 0], [100, 0], [100, 100]], 5)
+      == [[0.0, 0.0], [50.0, 0.0], [100.0, 0.0], [100.0, 50.0], [100.0, 100.0]])
+check("a rectangular array is row-major from the first placement",
+      rectangular_array_offsets(2, 3, 100, 50)[:4]
+      == [[0.0, 0.0], [50.0, 0.0], [100.0, 0.0], [0.0, 100.0]])
+check("a multi-row array with no spacing is rejected rather than stacked",
+      not _ok(lambda: rectangular_array_offsets(3, 1, 0, 100)))
+
+# ---- ellipse ------------------------------------------------------------- #
+ellipse = primitives_of([{"id": "E", "type": "draw_ellipse", "layer": "C",
+                          "center": [50, 60], "major_axis_length": 200,
+                          "minor_axis_length": 100, "rotation": 30}])[-1]
+check("an ellipse keeps its axis ratio and half-length major vector",
+      abs(ellipse.params["ratio"] - 0.5) < 1e-12
+      and abs((ellipse.params["major_axis"][0] ** 2
+               + ellipse.params["major_axis"][1] ** 2) ** 0.5 - 100.0) < 1e-9)
+check("the ellipse echo verifies against the operation that asked for it",
+      roundtrip(ellipse)[1] == [])
+check("an altered axis ratio is reported",
+      _compare_geometry("draw_ellipse", ellipse.params,
+                        {**roundtrip(ellipse)[0], "ratio": 0.6}, 1e-3) != [])
+check("a minor axis longer than the major is rejected at validation",
+      not _ok(lambda: capability_plan([
+          {"id": "E", "type": "draw_ellipse", "layer": "C", "center": [0, 0],
+           "major_axis_length": 50, "minor_axis_length": 80}])))
+
+# ---- polygon ------------------------------------------------------------- #
+polygon = primitives_of([{"id": "P", "type": "draw_polygon", "layer": "C",
+                          "center": [0, 0], "sides": 5, "radius": 40}])[-1]
+check("a polygon becomes one closed polyline with a vertex per side",
+      polygon.kind == "draw_polyline" and polygon.params["closed"]
+      and len(polygon.params["points"]) == 5)
+
+# ---- mtext --------------------------------------------------------------- #
+note = primitives_of([{"id": "M", "type": "add_mtext", "layer": "C",
+                       "position": [0, 0], "text": "LINE 1\nLINE 2",
+                       "height": 10, "width": 200}])[-1]
+check("a note's newlines become MTEXT paragraph breaks",
+      note.params["text"] == "LINE 1\\PLINE 2")
+check("the note echo verifies, attachment code included", roundtrip(note)[1] == [])
+check("a truncated note is reported",
+      _compare_geometry("add_mtext", note.params,
+                        {**roundtrip(note)[0], "text": "LINE 1"}, 1e-3) != [])
+check("a different attachment point is reported",
+      _compare_geometry("add_mtext", note.params,
+                        {**roundtrip(note)[0], "attachment": 5}, 1e-3) != [])
+
+# ---- hatch --------------------------------------------------------------- #
+fill = primitives_of([{"id": "H", "type": "add_hatch", "layer": "C",
+                       "points": [[0, 0], [100, 0], [100, 80], [0, 80]],
+                       "islands": [[[20, 20], [40, 20], [40, 40], [20, 40]]],
+                       "pattern": "ANSI31", "scale": 2}])[-1]
+check("a hatch predicts the filled area with its islands removed",
+      fill.derivation["expected_area"] == 8000.0 - 400.0)
+check("the hatch echo verifies against the predicted area", roundtrip(fill)[1] == [])
+check("an area that does not match the boundary is reported",
+      _compare_geometry("add_hatch", fill.params,
+                        {**roundtrip(fill)[0], "area": 8000.0}, 1e-3, fill.derivation) != [])
+check("an island AutoCAD did not subtract is reported",
+      _compare_geometry("add_hatch", fill.params,
+                        {**roundtrip(fill)[0], "loops": 1}, 1e-3, fill.derivation) != [])
+check("islands that cover the whole boundary are rejected at expansion",
+      not _ok(lambda: primitives_of([
+          {"id": "H", "type": "add_hatch", "layer": "C",
+           "points": [[0, 0], [100, 0], [100, 80], [0, 80]],
+           "islands": [[[0, 0], [100, 0], [100, 80], [0, 80]]]}])))
+
+# ---- dimensions ---------------------------------------------------------- #
+radius, diameter = primitives_of([
+    {"id": "DR", "type": "add_radial_dimension", "layer": "C", "kind": "radius",
+     "center": [0, 0], "radius": 90, "angle": 45},
+    {"id": "DD", "type": "add_radial_dimension", "layer": "C", "kind": "diameter",
+     "center": [0, 0], "radius": 90, "angle": 70},
+], kinds=["add_radial_dimension"])
+check("a radius dimension expects the radius it was given",
+      radius.derivation["expected_measurement"] == 90.0)
+# A live run measured 90 for a diameter dimension on a 90 radius, because the
+# diametric method had been handed the centre as its first chord point.
+check("a diameter dimension expects the diameter and both chord points",
+      diameter.derivation["expected_measurement"] == 180.0
+      and abs(((diameter.params["chord"][0] - diameter.params["far_chord"][0]) ** 2
+               + (diameter.params["chord"][1] - diameter.params["far_chord"][1]) ** 2)
+              ** 0.5 - 180.0) < 1e-9)
+check("the chord point lies exactly on the circle",
+      point_on_circle([0, 0], 90, 45) == radius.params["chord"])
+check("a radial dimension that measures the radius instead of the diameter fails",
+      _compare_geometry("add_radial_dimension", diameter.params,
+                        {"measurement": 90.0, "kind": "diameter"}, 1e-3,
+                        diameter.derivation) != [])
+angular = primitives_of([{"id": "DA", "type": "add_angular_dimension", "layer": "C",
+                          "vertex": [0, 0], "point_1": [100, 0],
+                          "point_2": [0, 100], "text_point": [40, 40]}])[-1]
+check("an angular dimension expects the included angle in degrees",
+      abs(angular.derivation["expected_measurement"] - 90.0) < 1e-9)
+check("an angular measurement still in radians is reported",
+      _compare_geometry("add_angular_dimension", angular.params,
+                        {"measurement": 1.5707963, "kind": "angular"}, 1e-3,
+                        angular.derivation) != [])
+ordinate = primitives_of([{"id": "DO", "type": "add_ordinate_dimension", "layer": "C",
+                           "axis": "y", "feature": [250, 180], "leader": [320, 240]}])[-1]
+check("a y ordinate dimension expects the y ordinate",
+      ordinate.derivation["expected_measurement"] == 180.0)
+for label, dimension in (("radius", radius), ("diameter", diameter),
+                         ("angular", angular), ("ordinate", ordinate)):
+    check(f"the {label} dimension echo verifies", roundtrip(dimension)[1] == [])
+
+# ---- blocks -------------------------------------------------------------- #
+block, insertion = primitives_of([
+    {"id": "B", "type": "define_block", "name": "TAG",
+     "items": [{"item": "circle", "center": [0, 0], "radius": 10},
+               {"item": "attribute", "position": [0, -4], "tag": "mark",
+                "default": "X", "height": 7}]},
+    {"id": "I", "type": "insert_block", "layer": "C", "name": "TAG",
+     "position": [500, 0], "rotation": 90,
+     "attributes": [{"tag": "mark", "value": "A1"}]},
+], kinds=["define_block", "insert_block"])
+check("a block definition creates no model-space entity",
+      ENTITIES_PER_PRIMITIVE["define_block"] == 0
+      and ENTITIES_PER_PRIMITIVE["insert_block"] == 1)
+check("attribute tags are normalised to upper case on both sides",
+      block.derivation["attribute_tags"] == ["MARK"]
+      and insertion.params["attributes"] == [["MARK", "A1"]])
+check("the insertion echo verifies its block, placement and attribute values",
+      roundtrip(insertion)[1] == [])
+check("an attribute that did not take its value is reported",
+      _compare_geometry("insert_block", insertion.params,
+                        {**roundtrip(insertion)[0],
+                         "attributes": [{"tag": "MARK", "value": "X"}]}, 1e-3) != [])
+check("a wrong block name is reported",
+      _compare_geometry("insert_block", insertion.params,
+                        {**roundtrip(insertion)[0], "name": "OTHER"}, 1e-3) != [])
+check("duplicate attribute tags in one definition are rejected",
+      not _ok(lambda: capability_plan([
+          {"id": "B", "type": "define_block", "name": "TAG",
+           "items": [{"item": "attribute", "position": [0, 0], "tag": "A", "height": 5},
+                     {"item": "attribute", "position": [0, 9], "tag": "a", "height": 5}]}])))
+
+# ---- repeated geometry --------------------------------------------------- #
+stirrups = primitives_of([{"id": "A", "type": "array_pattern", "layer": "C",
+                           "shape": {"shape": "polyline",
+                                     "points": [[0, 0], [80, 0], [80, 200], [0, 200]],
+                                     "closed": True},
+                           "placement": {"pattern": "path",
+                                         "points": [[0, 0], [1000, 0]],
+                                         "count": 6, "include_ends": True}}],
+                         kinds=["draw_polyline"])
+check("a bar set along a path draws one shape per placement", len(stirrups) == 6)
+check("the placements keep the approved spacing exactly",
+      [round(p.params["points"][0][0], 9) for p in stirrups]
+      == [0.0, 200.0, 400.0, 600.0, 800.0, 1000.0])
+check("the shape itself is drawn at the first placement",
+      stirrups[0].params["points"] == [[0.0, 0.0], [80.0, 0.0], [80.0, 200.0], [0.0, 200.0]])
+bolts = primitives_of([{"id": "A", "type": "array_pattern", "layer": "C",
+                        "shape": {"shape": "circle", "center": [100, 0], "radius": 6},
+                        "placement": {"pattern": "polar", "center": [0, 0],
+                                      "count": 4, "fill_angle": 360}}],
+                      kinds=["draw_circle"])
+check("a bolt circle keeps every hole on the same radius",
+      len(bolts) == 4
+      and all(abs((p.params["center"][0] ** 2 + p.params["center"][1] ** 2) ** 0.5 - 100)
+              < 1e-9 for p in bolts))
+check("no two holes in the bolt circle share a position",
+      len({tuple(round(v, 9) for v in p.params["center"]) for p in bolts}) == 4)
+rotated = primitives_of([{"id": "A", "type": "array_pattern", "layer": "C",
+                          "shape": {"shape": "text", "position": [100, 0],
+                                    "text": "T", "height": 5},
+                          "placement": {"pattern": "polar", "center": [0, 0],
+                                        "count": 4, "rotate_items": True}}],
+                        kinds=["add_text"])
+check("polar text turns to follow the sweep",
+      [p.params["rotation"] for p in rotated] == [0.0, 90.0, 180.0, 270.0])
+check("every array placement records how it was derived",
+      all(p.derivation["placement"]["pattern"] == "polar" for p in rotated))
+
+# ---- data-driven block insertion ----------------------------------------- #
+tags = primitives_of([
+    {"id": "B", "type": "define_block", "name": "TAG",
+     "items": [{"item": "attribute", "position": [0, 0], "tag": "mark", "height": 5}]},
+    {"id": "T", "type": "insert_blocks_from_data", "layer": "C", "name": "TAG",
+     "dataset": "cols", "x_field": "x", "y_field": "y",
+     "attribute_fields": {"mark": "tag"}},
+], datasets=["cols"], kinds=["insert_block"])
+check("one labelled block is inserted per source record",
+      len(tags) == len(COLUMNS_DATA.records))
+check("each insertion carries its own source row and cell value",
+      all(p.source_row == record["source_row"]
+          and p.params["attributes"] == [["MARK", str(record["tag"])]]
+          for p, record in zip(tags, COLUMNS_DATA.records)))
+check("a blank cell for a block attribute fails rather than drawing a blank tag",
+      not _ok(lambda: primitives_of([
+          {"id": "B", "type": "define_block", "name": "TAG",
+           "items": [{"item": "attribute", "position": [0, 0], "tag": "m", "height": 5}]},
+          {"id": "T", "type": "insert_blocks_from_data", "layer": "C", "name": "TAG",
+           "dataset": "cols", "x_field": "x", "y_field": "y",
+           "attribute_fields": {"m": "missing_field"}}], datasets=["cols"])))
+
+# ---- the registry stays honest ------------------------------------------- #
+check("every primitive kind that creates an entity declares its DXF type",
+      all(kind in EXPECTED_ENTITY_TYPE
+          for kind, count in ENTITIES_PER_PRIMITIVE.items() if count),
+      str([kind for kind, count in ENTITIES_PER_PRIMITIVE.items()
+           if count and kind not in EXPECTED_ENTITY_TYPE]))
+check("every primitive kind is dispatched by the AutoLISP runner",
+      all(f'"{kind}")' in RUNNER_SOURCE for kind in ENTITIES_PER_PRIMITIVE),
+      str([kind for kind in ENTITIES_PER_PRIMITIVE
+           if f'"{kind}")' not in RUNNER_SOURCE]))
+check("every AutoLISP library file the loader lists is actually loaded",
+      all(f'"{rel}"' in LOADER_SOURCE
+          for rel in LIBRARY_FILES if rel != "loader.lsp"),
+      str([rel for rel in LIBRARY_FILES
+           if rel != "loader.lsp" and f'"{rel}"' not in LOADER_SOURCE]))
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pc2-job", type=Path, help="Also verify an exported PC2 job.")

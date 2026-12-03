@@ -30,9 +30,15 @@ from infrastructure.logging.setup import get_logger
 log = get_logger("mcp.planning")
 
 NOT_IMPLEMENTED = {
-    "insert_block": "Block insertion is in the capability registry but not implemented in this POC.",
-    "set_entity_properties": "Per-entity property overrides are not implemented in this POC; "
-                             "set properties through the entity's layer instead.",
+    "set_entity_properties": "Per-entity property overrides are not supported; set "
+                             "colour, linetype and lineweight through the entity's layer.",
+    "draw_spline": "Splines are not supported. Use draw_polyline with per-segment "
+                   "bulges for a curved path, or draw_arc for a single sweep.",
+    "trim_and_extend": "Trimming and extending existing geometry is not supported. "
+                       "Compute the intersection with calculate_intersection and "
+                       "draw the geometry to its final extent.",
+    "paper_space_layouts": "Sheet layouts and viewports are not yet exposed as "
+                           "operations; drawings are produced in model space.",
 }
 
 
@@ -117,6 +123,49 @@ def register(mcp) -> None:
                 "geometry_was_described_in_words": (
                     "Compose explicit operations (draw_rectangle, draw_circle, ...) and use "
                     "the calculate_* tools for the arithmetic."
+                ),
+                "the_same_component_repeats_at_a_spacing": (
+                    "Use array_pattern. Give the shape once and the rule -- "
+                    "rectangular rows and columns, a polar sweep, or a count "
+                    "along a path -- and Python computes every placement. A bar "
+                    "set, a bolt circle, a row of piles and stiffeners along a "
+                    "web are all one operation each. Never write one operation "
+                    "per repeat: the spacing then lives in the coordinates and "
+                    "cannot be checked against what was asked for."
+                ),
+                "a_region_must_be_filled_or_sectioned": (
+                    "Use add_hatch with the closed boundary, and list any "
+                    "openings as islands so they are subtracted. Pattern SOLID "
+                    "gives a solid fill. Python computes the area the fill "
+                    "should have and verification compares it with the area "
+                    "AutoCAD reports, so the boundary has to actually close."
+                ),
+                "a_symbol_repeats_with_different_labels": (
+                    "Define it once with define_block, then place it with "
+                    "insert_block, or with insert_blocks_from_data to place one "
+                    "per source record and fill its attributes from named "
+                    "fields. Grid bubbles, member marks, level markers and "
+                    "section flags are blocks with attributes, not loose text "
+                    "and circles."
+                ),
+                "a_circular_feature_needs_its_size_dimensioned": (
+                    "Use add_radial_dimension with kind radius or diameter. It "
+                    "takes the centre, the radius and the angle the leader "
+                    "attaches at; Python computes the chord points exactly. Use "
+                    "add_angular_dimension for an included angle between two "
+                    "legs and add_ordinate_dimension for a position from the "
+                    "drawing origin."
+                ),
+                "a_note_runs_to_several_lines": (
+                    "Use add_mtext and put real newlines in the text; they "
+                    "become paragraph breaks. Set width to wrap. Use add_text "
+                    "only for single-line labels, where justification matters."
+                ),
+                "a_shape_is_an_ellipse_or_a_regular_polygon": (
+                    "Use draw_ellipse (major and minor axis lengths plus a "
+                    "rotation) or draw_polygon (sides and radius, inscribed for "
+                    "a vertex radius and not inscribed for an across-flats "
+                    "size). Do not approximate either with a polyline."
                 ),
             },
             "capability_invariants": {

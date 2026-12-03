@@ -1,0 +1,1 @@
+Create the equipment identification drawing from the supplied locations and drafting notes. Include each listed asset exactly once and follow the notes for layer and presentation.

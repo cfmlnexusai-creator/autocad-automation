@@ -36,4 +36,5 @@ autolisp/_run/
 *.sv$
 *.err
 sample-inputs
-inputs
+inputsoutputs/_probe*.json
+autolisp/_run/probe*.lsp

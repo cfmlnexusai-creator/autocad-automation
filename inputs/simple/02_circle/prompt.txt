@@ -1,0 +1,1 @@
+Draw a circle at the supplied center with the specified diameter. Add text D100 at (0,-70), height 8 mm. Use GEOMETRY for the circle and ANNOTATIONS for text.

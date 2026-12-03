@@ -1,0 +1,1 @@
+Draw every column as a rectangle centered at its supplied X and Y coordinates, using its width and depth. Add its exact tag centered at the column center, text height 100 mm. Use S-COLUMNS and S-TAGS layers.

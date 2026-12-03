@@ -1,0 +1,1 @@
+Draw each equipment footprint centered at its supplied X and Y coordinates with its exact width and depth. Label each footprint with its exact tag centered inside, text height 120 mm. Use EQUIPMENT and ANNOTATIONS layers. Do not change any footprint dimensions.

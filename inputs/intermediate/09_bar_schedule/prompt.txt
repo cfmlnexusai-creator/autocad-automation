@@ -1,0 +1,1 @@
+Draw a generic data-driven table using every bars record in source order. Columns: Mark, Diameter, Quantity, Cut Length, Shape Code. Use top-left table origin (0,0), column width 150 mm, row height 40 mm, text height 12 mm, full grid and title BAR SCHEDULE. Preserve every source value exactly, including leading zeros. Do not draw bar shapes.

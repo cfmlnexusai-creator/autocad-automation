@@ -35,13 +35,54 @@ def load_skills() -> tuple[DraftingSkill, ...]:
     return skills
 
 
+#: How many skills one request may select. Enough for a drawing that spans
+#: several families -- a section that is detailed, hatched and tagged -- without
+#: turning discovery into the whole catalogue.
+MAX_SKILLS = 3
+
+
+def _stem(word: str) -> str:
+    """Fold the one inflection that matters here: an English plural.
+
+    Deliberately not a stemmer. Anything cleverer would start matching
+    unrelated words, and a skill selected on a coincidence is worse than one
+    that was missed.
+    """
+    return word[:-1] if len(word) > 3 and word.endswith("s") else word
+
+
+def _normalise(text: str) -> list[str]:
+    return [_stem(word) for word in re.sub(r"[^a-z0-9]+", " ", text.casefold()).split()]
+
+
+def _score(trigger_words: list[str], prompt_words: list[str]) -> float:
+    """How well one trigger matches the request, or 0 for no match.
+
+    A contiguous phrase scores on its length, so a longer and more specific
+    trigger wins. The same words in another order still match, at a discount,
+    so word order alone never loses a relevant skill.
+    """
+    if not trigger_words:
+        return 0.0
+    length = float(sum(len(word) for word in trigger_words))
+    for index in range(len(prompt_words) - len(trigger_words) + 1):
+        if prompt_words[index:index + len(trigger_words)] == trigger_words:
+            return length
+    if len(trigger_words) > 1 and set(trigger_words) <= set(prompt_words):
+        return length * 0.6
+    return 0.0
+
+
 def select_skills(prompt: str) -> tuple[DraftingSkill, ...]:
-    words = " ".join(re.sub(r"[^a-z0-9]+", " ", prompt.casefold()).split())
-    matches = [(max((len(trigger) for trigger in skill.triggers
-                    if f" {trigger} " in f" {words} "), default=0), skill)
-               for skill in load_skills()]
-    matched = sorted((item for item in matches if item[0]), key=lambda item: -item[0])
-    return tuple(skill for _, skill in matched[:2])
+    words = _normalise(prompt)
+    matches = [
+        (max((_score(_normalise(trigger), words) for trigger in skill.triggers),
+             default=0.0), skill)
+        for skill in load_skills()
+    ]
+    matched = sorted((item for item in matches if item[0] > 0),
+                     key=lambda item: (-item[0], item[1].id))
+    return tuple(skill for _, skill in matched[:MAX_SKILLS])
 
 
 def skill_context(prompt: str) -> tuple[str, list[dict]]:

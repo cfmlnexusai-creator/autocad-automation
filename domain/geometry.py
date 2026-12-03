@@ -130,3 +130,125 @@ def boxes_overlap(a, b, tolerance: float = 1e-6) -> bool:
         and a[1] < b[3] - tolerance
         and b[1] < a[3] - tolerance
     )
+
+
+def polygon_vertices(
+    center, radius: float, sides: int, rotation: float = 0.0, inscribed: bool = True
+) -> list[list[float]]:
+    """Vertices of a regular polygon, counter-clockwise from ``rotation``.
+
+    ``inscribed`` puts the vertices on the circle of the given radius;
+    otherwise the radius is the apothem, so the circle touches the mid-point of
+    each edge -- the distinction between a bolt circle and an across-flats size.
+    """
+    if sides < 3:
+        raise ValueError("a polygon needs at least 3 sides")
+    if radius <= 0:
+        raise ValueError("radius must be positive")
+    cx, cy = _xy(center)
+    circumradius = float(radius) if inscribed else float(radius) / math.cos(math.pi / sides)
+    step = 2.0 * math.pi / sides
+    start = math.radians(float(rotation))
+    return [
+        [cx + circumradius * math.cos(start + i * step),
+         cy + circumradius * math.sin(start + i * step)]
+        for i in range(sides)
+    ]
+
+
+def polygon_area(points) -> float:
+    """Unsigned area of a closed polygon by the shoelace formula.
+
+    Used to predict the area AutoCAD will report for a hatch, which is the one
+    readback that cannot pass while a boundary is open or an island is missing.
+    """
+    pts = [_xy(p) for p in points]
+    if len(pts) < 3:
+        raise ValueError("a polygon needs at least 3 points")
+    total = 0.0
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        total += x1 * y2 - x2 * y1
+    return abs(total) / 2.0
+
+
+def point_on_circle(center, radius: float, angle: float) -> list[float]:
+    """The point at ``angle`` degrees on a circle. Exact, so a radial dimension
+    measures the radius it was asked for rather than a rounded chord point."""
+    cx, cy = _xy(center)
+    theta = math.radians(float(angle))
+    return [cx + float(radius) * math.cos(theta), cy + float(radius) * math.sin(theta)]
+
+
+def rotate_point(p, origin, angle: float) -> list[float]:
+    x, y = _xy(p)
+    ox, oy = _xy(origin)
+    theta = math.radians(float(angle))
+    cos_t, sin_t = math.cos(theta), math.sin(theta)
+    dx, dy = x - ox, y - oy
+    return [ox + dx * cos_t - dy * sin_t, oy + dx * sin_t + dy * cos_t]
+
+
+def rectangular_array_offsets(
+    rows: int, columns: int, row_spacing: float, column_spacing: float
+) -> list[list[float]]:
+    """Translation offsets for a rectangular array, row-major from (0, 0)."""
+    if rows < 1 or columns < 1:
+        raise ValueError("rows and columns must be at least 1")
+    if rows > 1 and row_spacing == 0:
+        raise ValueError("a multi-row array needs a non-zero row spacing")
+    if columns > 1 and column_spacing == 0:
+        raise ValueError("a multi-column array needs a non-zero column spacing")
+    return [
+        [column * float(column_spacing), row * float(row_spacing)]
+        for row in range(rows)
+        for column in range(columns)
+    ]
+
+
+def polar_array_angles(count: int, fill_angle: float = 360.0) -> list[float]:
+    """Rotation angles for a polar array, in degrees from the first placement.
+
+    A full circle divides by ``count`` so the last item does not land on the
+    first; a partial sweep divides by ``count - 1`` so the first and last items
+    sit on the ends of the sweep.
+    """
+    if count < 1:
+        raise ValueError("count must be at least 1")
+    if count == 1:
+        return [0.0]
+    sweep = float(fill_angle)
+    divisor = count if abs(abs(sweep) - 360.0) < 1e-9 else count - 1
+    return [sweep * i / divisor for i in range(count)]
+
+
+def points_along_path(points, count: int, include_ends: bool = True) -> list[list[float]]:
+    """``count`` positions spaced equally along a polyline path by arc length."""
+    path = [_xy(p) for p in points]
+    if len(path) < 2:
+        raise ValueError("a path needs at least 2 points")
+    if count < 1:
+        raise ValueError("count must be at least 1")
+    segments = [math.dist(a, b) for a, b in zip(path, path[1:])]
+    total = sum(segments)
+    if total <= 0:
+        raise ValueError("a path of zero length cannot be divided")
+    if count == 1:
+        fractions = [0.0 if include_ends else 0.5]
+    elif include_ends:
+        fractions = [i / (count - 1) for i in range(count)]
+    else:
+        fractions = [(i + 1) / (count + 1) for i in range(count)]
+
+    out: list[list[float]] = []
+    for fraction in fractions:
+        target = fraction * total
+        travelled = 0.0
+        for (ax, ay), (bx, by), length in zip(path, path[1:], segments):
+            if travelled + length >= target - 1e-12 or length == 0:
+                ratio = 0.0 if length == 0 else (target - travelled) / length
+                out.append([ax + (bx - ax) * ratio, ay + (by - ay) * ratio])
+                break
+            travelled += length
+        else:  # pragma: no cover - the loop always breaks on the last segment
+            out.append(list(path[-1]))
+    return out

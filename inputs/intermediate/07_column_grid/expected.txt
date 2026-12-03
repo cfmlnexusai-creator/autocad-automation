@@ -1,0 +1,1 @@
+Nine rectangles, nine tags, six grid lines: vertical Y=-500 to 8500; horizontal X=-500 to 10500; dimensions 10000 and 8000.

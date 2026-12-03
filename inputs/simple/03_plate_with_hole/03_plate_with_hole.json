@@ -1,0 +1,16 @@
+{
+  "units": "mm",
+  "plate": {
+    "x": 0,
+    "y": 0,
+    "width": 160,
+    "height": 100
+  },
+  "holes": [
+    {
+      "x": 80,
+      "y": 50,
+      "diameter": 30
+    }
+  ]
+}

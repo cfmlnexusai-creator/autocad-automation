@@ -62,6 +62,10 @@ _PRIMITIVE_NOUNS = {
     "text": "add_text",
     "dimension": "add_dimension",
     "layer": "create_layer",
+    "ellipse": "draw_ellipse",
+    "hatch": "add_hatch",
+    "mtext": "add_mtext",
+    "insert": "insert_block",
 }
 
 

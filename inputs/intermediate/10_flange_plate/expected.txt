@@ -1,0 +1,1 @@
+Ten circles: outer radius 120, bore radius 50, eight holes radius 8 at the supplied coordinates.

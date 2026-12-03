@@ -9,8 +9,21 @@ arithmetic.
 
 from __future__ import annotations
 
+import math
+
 from domain.exceptions import PlanExpansionError
-from domain.geometry import cluster_values, rectangle_from_corners, rectangle_vertices
+from domain.geometry import (
+    cluster_values,
+    point_on_circle,
+    points_along_path,
+    polar_array_angles,
+    polygon_area,
+    polygon_vertices,
+    rectangle_from_corners,
+    rectangle_vertices,
+    rectangular_array_offsets,
+    rotate_point,
+)
 from domain.tables import layout_for_table
 from domain.models import (
     DrawingPlan,
@@ -34,6 +47,73 @@ def _num(record: dict, field: str, dataset_name: str, row: int) -> float:
             f"dataset {dataset_name!r} row {row}: field {field!r} is not numeric ({value!r})",
             details={"dataset": dataset_name, "row": row, "field": field},
         ) from exc
+
+
+def _placements(placement) -> list[tuple[list[float], float, dict]]:
+    """Translation, rotation and provenance for every copy in an array.
+
+    Returned as (offset, rotation_degrees, derivation) so each expansion rule
+    stays a straight transform of the shape. The arithmetic lives in
+    ``domain.geometry`` and is exercised independently of any drawing.
+    """
+    kind = placement.pattern
+    if kind == "rectangular":
+        offsets = rectangular_array_offsets(
+            placement.rows, placement.columns,
+            placement.row_spacing, placement.column_spacing,
+        )
+        return [
+            (offset, 0.0, {
+                "pattern": "rectangular",
+                "index": index,
+                "row": index // placement.columns,
+                "column": index % placement.columns,
+                "row_spacing": placement.row_spacing,
+                "column_spacing": placement.column_spacing,
+            })
+            for index, offset in enumerate(offsets)
+        ]
+
+    if kind == "polar":
+        angles = polar_array_angles(placement.count, placement.fill_angle)
+        return [
+            ([0.0, 0.0], angle if placement.rotate_items else 0.0, {
+                "pattern": "polar",
+                "index": index,
+                "center": list(placement.center[:2]),
+                "angle": angle,
+                "fill_angle": placement.fill_angle,
+                "rotate_items": placement.rotate_items,
+            })
+            for index, angle in enumerate(angles)
+        ]
+
+    positions = points_along_path(
+        [p[:2] for p in placement.points], placement.count, placement.include_ends
+    )
+    first = positions[0]
+    return [
+        ([position[0] - first[0], position[1] - first[1]], 0.0, {
+            "pattern": "path",
+            "index": index,
+            "position": position,
+            "include_ends": placement.include_ends,
+        })
+        for index, position in enumerate(positions)
+    ]
+
+
+def _place(point, offset, rotation: float, origin) -> list[float]:
+    """Move a shape point into one array placement.
+
+    A polar placement rotates about the array centre; the other patterns
+    translate. Doing both in one place keeps every copy of a shape consistent,
+    including the text and block insertions that carry their own rotation.
+    """
+    moved = [float(point[0]) + offset[0], float(point[1]) + offset[1]]
+    if rotation:
+        moved = rotate_point(moved, origin, rotation)
+    return moved
 
 
 def expand_plan(
@@ -355,6 +435,219 @@ def expand_plan(
                         "cell_bounds": placement.bounds,
                     },
                 )
+
+        elif kind == "draw_ellipse":
+            half = op.major_axis_length / 2.0
+            major = [
+                half * math.cos(math.radians(op.rotation)),
+                half * math.sin(math.radians(op.rotation)),
+            ]
+            emit(op.id, "draw_ellipse", op.layer,
+                 {"center": op.center[:2], "major_axis": major,
+                  "ratio": op.minor_axis_length / op.major_axis_length,
+                  "start_param": op.start_param, "end_param": op.end_param},
+                 derivation={
+                     "method": "major/minor axis lengths and rotation to a DXF major vector",
+                     "major_axis_length": op.major_axis_length,
+                     "minor_axis_length": op.minor_axis_length,
+                     "rotation": op.rotation,
+                 })
+
+        elif kind == "draw_polygon":
+            try:
+                points = polygon_vertices(
+                    op.center, op.radius, op.sides, op.rotation, op.inscribed
+                )
+            except ValueError as exc:
+                raise PlanExpansionError(f"operation {op.id}: {exc}") from exc
+            emit(op.id, "draw_polyline", op.layer, {"points": points, "closed": True},
+                 derivation={
+                     "method": f"regular polygon, {'inscribed' if op.inscribed else 'circumscribed'}",
+                     "sides": op.sides, "radius": op.radius, "rotation": op.rotation,
+                 })
+
+        elif kind == "add_mtext":
+            # MTEXT marks a paragraph break with \P, so a note written with
+            # newlines arrives as the paragraphs the user typed.
+            emit(op.id, "add_mtext", op.layer,
+                 {"position": op.position[:2],
+                  "text": op.text.replace("\r\n", "\n").replace("\n", "\\P"),
+                  "height": op.height, "width": op.width,
+                  "attachment": op.attachment, "rotation": op.rotation},
+                 derivation={"method": "newlines converted to MTEXT paragraph breaks",
+                             "lines": len(op.text.splitlines()) or 1})
+
+        elif kind == "add_hatch":
+            points = [p[:2] for p in op.points]
+            islands = [[p[:2] for p in island] for island in op.islands]
+            try:
+                area = polygon_area(points) - sum(polygon_area(i) for i in islands)
+            except ValueError as exc:
+                raise PlanExpansionError(f"operation {op.id}: {exc}") from exc
+            if area <= 0:
+                raise PlanExpansionError(
+                    f"operation {op.id}: the islands cover the whole hatch boundary",
+                    details={"operation": op.id},
+                )
+            emit(op.id, "add_hatch", op.layer,
+                 {"points": points, "islands": islands, "pattern": op.pattern,
+                  "scale": op.scale, "angle": op.angle},
+                 derivation={
+                     "method": "shoelace boundary area less island areas",
+                     # Verification compares this with the area AutoCAD reports
+                     # for the hatch, which is what proves the boundary closed.
+                     "expected_area": area,
+                     "islands": len(islands),
+                 })
+
+        elif kind == "add_radial_dimension":
+            chord = point_on_circle(op.center, op.radius, op.angle)
+            far_chord = point_on_circle(op.center, op.radius, op.angle + 180.0)
+            emit(op.id, "add_radial_dimension", op.layer,
+                 {"kind": op.kind, "center": op.center[:2], "chord": chord,
+                  "far_chord": far_chord,
+                  "leader_length": op.leader_length, "text_height": op.text_height},
+                 derivation={
+                     "method": "exact point on the circle at the requested angle",
+                     "radius": op.radius, "angle": op.angle,
+                     "expected_measurement": (
+                         op.radius if op.kind == "radius" else op.radius * 2.0
+                     ),
+                 })
+
+        elif kind == "add_angular_dimension":
+            first = math.atan2(op.point_1[1] - op.vertex[1], op.point_1[0] - op.vertex[0])
+            second = math.atan2(op.point_2[1] - op.vertex[1], op.point_2[0] - op.vertex[0])
+            included = math.degrees((second - first) % (2.0 * math.pi))
+            emit(op.id, "add_angular_dimension", op.layer,
+                 {"vertex": op.vertex[:2], "point_1": op.point_1[:2],
+                  "point_2": op.point_2[:2], "text_point": op.text_point[:2],
+                  "text_height": op.text_height},
+                 derivation={"method": "included angle of the two legs at the vertex",
+                             "expected_measurement": included})
+
+        elif kind == "add_ordinate_dimension":
+            emit(op.id, "add_ordinate_dimension", op.layer,
+                 {"axis": op.axis, "feature": op.feature[:2],
+                  "leader": op.leader[:2], "text_height": op.text_height},
+                 derivation={"method": f"{op.axis} ordinate of the feature point",
+                             "expected_measurement": float(
+                                 op.feature[0] if op.axis == "x" else op.feature[1]
+                             )})
+
+        elif kind == "define_block":
+            items = []
+            for item in op.items:
+                if item.item == "line":
+                    items.append(["line", item.start[:2], item.end[:2]])
+                elif item.item == "circle":
+                    items.append(["circle", item.center[:2], item.radius])
+                elif item.item == "arc":
+                    items.append(["arc", item.center[:2], item.radius,
+                                  item.start_angle, item.end_angle])
+                elif item.item == "polyline":
+                    items.append(["polyline", item.closed] + [p[:2] for p in item.points])
+                elif item.item == "text":
+                    items.append(["text", item.position[:2], item.text,
+                                  item.height, item.rotation])
+                else:
+                    items.append(["attribute", item.position[:2], item.prompt or item.tag,
+                                  item.tag.upper(), item.default or item.tag.upper(),
+                                  item.height])
+            emit(op.id, "define_block", None, {"name": op.name, "items": items},
+                 derivation={"method": "block table record built from explicit items",
+                             "items": len(items),
+                             "attribute_tags": sorted(
+                                 i.tag.upper() for i in op.items if i.item == "attribute"
+                             )})
+
+        elif kind == "insert_block":
+            emit(op.id, "insert_block", op.layer,
+                 {"name": op.name, "position": op.position[:2],
+                  "x_scale": op.x_scale, "y_scale": op.y_scale, "rotation": op.rotation,
+                  "attributes": [[a.tag.upper(), a.value] for a in op.attributes]})
+
+        elif kind == "insert_blocks_from_data":
+            dataset = dataset_for(op.dataset, op.id)
+            for record in dataset.records:
+                row = int(record.get("source_row", 0))
+                x = _num(record, op.x_field, op.dataset, row) + op.dx
+                y = _num(record, op.y_field, op.dataset, row) + op.dy
+                rotation = (
+                    _num(record, op.rotation_field, op.dataset, row)
+                    if op.rotation_field else op.rotation
+                )
+                attributes = []
+                for tag, field in op.attribute_fields.items():
+                    value = record.get(field)
+                    if value is None or str(value).strip() == "":
+                        raise PlanExpansionError(
+                            f"dataset {op.dataset!r} row {row}: field {field!r} for "
+                            f"block attribute {tag!r} is empty",
+                            details={"dataset": op.dataset, "row": row, "field": field},
+                        )
+                    attributes.append([tag.upper(), str(value)])
+                emit(
+                    op.id, "insert_block", op.layer,
+                    {"name": op.name, "position": [x, y], "x_scale": op.scale,
+                     "y_scale": op.scale, "rotation": rotation, "attributes": attributes},
+                    row,
+                    derivation={
+                        "dataset": op.dataset,
+                        "source_file": dataset.source_file,
+                        "sheet": dataset.sheet,
+                        "source_row": row,
+                        "fields": {"x": op.x_field, "y": op.y_field,
+                                   **{f"attribute:{tag}": field
+                                      for tag, field in op.attribute_fields.items()}},
+                        "values": {"x": x, "y": y, "rotation": rotation},
+                        "source_values": {op.x_field: x - op.dx, op.y_field: y - op.dy},
+                        "method": f"block insertion + offset(dx={op.dx:g}, dy={op.dy:g})",
+                    },
+                )
+
+        elif kind == "array_pattern":
+            shape = op.shape
+            try:
+                placements = _placements(op.placement)
+            except ValueError as exc:
+                raise PlanExpansionError(f"operation {op.id}: {exc}") from exc
+            origin = (op.placement.center[:2]
+                      if op.placement.pattern == "polar" else [0.0, 0.0])
+            for offset, rotation, origin_note in placements:
+                provenance = {
+                    "method": "array placement computed in Python",
+                    "shape": shape.shape,
+                    "placement": origin_note,
+                    "offset": offset,
+                    "rotation": rotation,
+                }
+                if shape.shape == "polyline":
+                    params = {
+                        "points": [_place(p, offset, rotation, origin)
+                                   for p in shape.points],
+                        "closed": shape.closed,
+                    }
+                    if shape.bulges is not None:
+                        params["bulges"] = shape.bulges
+                    emit(op.id, "draw_polyline", op.layer, params, derivation=provenance)
+                elif shape.shape == "circle":
+                    emit(op.id, "draw_circle", op.layer,
+                         {"center": _place(shape.center, offset, rotation, origin),
+                          "radius": shape.radius}, derivation=provenance)
+                elif shape.shape == "text":
+                    emit(op.id, "add_text", op.layer,
+                         {"position": _place(shape.position, offset, rotation, origin),
+                          "text": shape.text, "height": shape.height,
+                          "rotation": rotation, "justify": shape.justify},
+                         derivation=provenance)
+                else:
+                    emit(op.id, "insert_block", op.layer,
+                         {"name": shape.name,
+                          "position": _place(shape.position, offset, rotation, origin),
+                          "x_scale": shape.scale, "y_scale": shape.scale,
+                          "rotation": rotation, "attributes": []},
+                         derivation=provenance)
 
         elif kind == "draw_pile_cap_detail":
             from domain.pile_cap_detail import PileCapDetailInput, compile_pile_cap_detail

@@ -28,7 +28,7 @@ _PROPERTIES = {
     "AcDbBlockReference": ("Name", "EffectiveName", "InsertionPoint", "Rotation",
                            "XScaleFactor", "YScaleFactor", "ZScaleFactor", "Normal"),
     "AcDbHatch": ("PatternName", "PatternAngle", "PatternScale", "NumberOfLoops",
-                  "AssociativeHatch", "Elevation", "Normal"),
+                  "Area", "AssociativeHatch", "Elevation", "Normal"),
     "AcDbViewport": ("Center", "Width", "Height", "Target", "Direction",
                      "CustomScale", "TwistAngle", "Clipped", "ViewportOn"),
 }

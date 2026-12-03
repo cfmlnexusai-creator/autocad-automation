@@ -1,0 +1,1 @@
+One closed rectangle, corners (0,0), (200,0), (200,100), (0,100).

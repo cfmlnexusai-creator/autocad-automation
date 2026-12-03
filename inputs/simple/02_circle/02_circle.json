@@ -1,0 +1,8 @@
+{
+  "units": "mm",
+  "circle": {
+    "center_x": 0,
+    "center_y": 0,
+    "diameter": 100
+  }
+}

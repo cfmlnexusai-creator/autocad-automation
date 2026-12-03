@@ -1,0 +1,1 @@
+Four different rectangles and four exact tags at the supplied centers.

@@ -1,0 +1,1 @@
+Use layer ASSET_TAGS. Place the asset identifier at its supplied east and north coordinates in millimetres. Use 25 mm text height and left alignment.

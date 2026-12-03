@@ -35,11 +35,28 @@ def _points_close(expected, actual, tolerance: float = TOLERANCE) -> bool:
     return _close(expected[0], actual[0], tolerance) and _close(expected[1], actual[1], tolerance)
 
 
+#: MTEXT attachment point names and their DXF group 71 codes.
+ATTACHMENT_CODES = {
+    "top_left": 1, "top_center": 2, "top_right": 3,
+    "middle_left": 4, "middle_center": 5, "middle_right": 6,
+    "bottom_left": 7, "bottom_center": 8, "bottom_right": 9,
+}
+
+
 def _compare_geometry(
-    kind: str, params: dict, geometry: dict, tolerance: float = TOLERANCE
+    kind: str, params: dict, geometry: dict, tolerance: float = TOLERANCE,
+    derivation: dict | None = None,
 ) -> list[str]:
-    """Return a list of human-readable differences, empty when it matches."""
+    """Return a list of human-readable differences, empty when it matches.
+
+    ``derivation`` carries the value Python predicted for readbacks that report
+    a measurement rather than the input geometry -- a hatch area, a dimension's
+    measured value. Those are the only evidence AutoCAD offers that the
+    operation did what was asked, so they are compared rather than skipped.
+    """
     problems: list[str] = []
+    # Named apart from the per-branch locals below, which reuse 'expected'.
+    predicted = derivation or {}
 
     if kind == "draw_line":
         if not _points_close(params["start"], geometry.get("start"), tolerance):
@@ -126,6 +143,108 @@ def _compare_geometry(
             elif not _close(wanted, measured, 0.01):
                 problems.append(f"measurement {measured} != distance {wanted:.3f}")
 
+    elif kind == "draw_ellipse":
+        if not _points_close(params["center"], geometry.get("center"), tolerance):
+            problems.append(f"centre {params['center']} != {geometry.get('center')}")
+        if not _points_close(params["major_axis"], geometry.get("major_axis"), tolerance):
+            problems.append(
+                f"major axis {params['major_axis']} != {geometry.get('major_axis')}")
+        if not _close(params["ratio"], geometry.get("ratio", -1), 1e-6):
+            problems.append(f"axis ratio {params['ratio']} != {geometry.get('ratio')}")
+        for key in ("start_param", "end_param"):
+            wanted = float(params[key]) % 360.0
+            actual = float(geometry.get(key, -999)) % 360.0
+            if not _close(wanted, actual, 1e-6) and not _close(
+                abs(wanted - actual), 360.0, 1e-6
+            ):
+                problems.append(f"{key} {params[key]} != {geometry.get(key)}")
+
+    elif kind == "add_mtext":
+        if not _points_close(params["position"], geometry.get("position"), tolerance):
+            problems.append(f"position {params['position']} != {geometry.get('position')}")
+        # AutoCAD stores the formatting codes it was given, so the comparison is
+        # on the stored string. A note that lost a paragraph break, or was
+        # truncated at a group-3 chunk boundary, differs here.
+        if str(params["text"]) != str(geometry.get("text")):
+            problems.append(f"mtext {params['text']!r} != {geometry.get('text')!r}")
+        if not _close(params["height"], geometry.get("height", -1), tolerance):
+            problems.append(f"height {params['height']} != {geometry.get('height')}")
+        if not _close(params["width"], geometry.get("width", -1), tolerance):
+            problems.append(f"wrapping width {params['width']} != {geometry.get('width')}")
+        wanted_attachment = ATTACHMENT_CODES[params.get("attachment", "top_left")]
+        if geometry.get("attachment") is not None and (
+            int(geometry["attachment"]) != wanted_attachment
+        ):
+            problems.append(
+                f"attachment {params.get('attachment')} != code {geometry.get('attachment')}")
+
+    elif kind == "add_hatch":
+        if str(params["pattern"]).upper() != str(geometry.get("pattern", "")).upper():
+            problems.append(f"pattern {params['pattern']!r} != {geometry.get('pattern')!r}")
+        if geometry.get("loops") is not None and int(geometry["loops"]) != 1 + len(
+            params.get("islands") or []
+        ):
+            problems.append(
+                f"{1 + len(params.get('islands') or [])} boundary loop(s) requested, "
+                f"{geometry.get('loops')} created")
+        if str(params["pattern"]).upper() != "SOLID":
+            if not _close(params["scale"], geometry.get("scale", -1), 1e-6):
+                problems.append(f"pattern scale {params['scale']} != {geometry.get('scale')}")
+            wanted_angle = float(params.get("angle", 0.0)) % 360.0
+            actual_angle = float(geometry.get("angle", -999)) % 360.0
+            if not _close(wanted_angle, actual_angle, 1e-4):
+                problems.append(f"pattern angle {params.get('angle')} != {geometry.get('angle')}")
+        # The filled area is what proves the boundary closed and the islands
+        # were subtracted. A relative tolerance keeps it meaningful for a
+        # section fill of any size.
+        if "expected_area" in predicted:
+            wanted_area = float(predicted["expected_area"])
+            actual_area = geometry.get("area")
+            if actual_area is None:
+                problems.append("hatch reported no area")
+            elif not _close(wanted_area, float(actual_area), max(tolerance, wanted_area * 1e-6)):
+                problems.append(
+                    f"filled area {float(actual_area):.4f} != boundary area {wanted_area:.4f}")
+
+    elif kind in (
+        "add_radial_dimension", "add_angular_dimension", "add_ordinate_dimension"
+    ):
+        if params.get("kind") and geometry.get("kind") and not str(
+            geometry["kind"]
+        ).startswith(str(params["kind"])):
+            problems.append(f"dimension kind {params['kind']!r} != {geometry['kind']!r}")
+        if "expected_measurement" in predicted:
+            wanted_measure = float(predicted["expected_measurement"])
+            measured = geometry.get("measurement")
+            if measured is None:
+                problems.append("dimension reported no measurement")
+            elif not _close(wanted_measure, float(measured), max(0.001, abs(wanted_measure) * 1e-6)):
+                problems.append(
+                    f"dimension measures {float(measured):.6f}, expected {wanted_measure:.6f}")
+
+    elif kind == "insert_block":
+        if str(params["name"]).upper() != str(geometry.get("name", "")).upper():
+            problems.append(f"block {params['name']!r} != {geometry.get('name')!r}")
+        if not _points_close(params["position"], geometry.get("position"), tolerance):
+            problems.append(f"position {params['position']} != {geometry.get('position')}")
+        for key in ("x_scale", "y_scale"):
+            if not _close(params[key], geometry.get(key, -1), 1e-9):
+                problems.append(f"{key} {params[key]} != {geometry.get(key)}")
+        wanted_rotation = float(params.get("rotation", 0.0)) % 360.0
+        actual_rotation = float(geometry.get("rotation", -999)) % 360.0
+        if not _close(wanted_rotation, actual_rotation, 1e-6):
+            problems.append(f"rotation {params.get('rotation')} != {geometry.get('rotation')}")
+        # An attribute that silently failed to take its value would leave an
+        # unlabelled symbol, so every requested tag is checked by value.
+        placed = {
+            str(a.get("tag", "")).upper(): str(a.get("value", ""))
+            for a in (geometry.get("attributes") or [])
+        }
+        for tag, value in params.get("attributes") or []:
+            if placed.get(str(tag).upper()) != str(value):
+                problems.append(
+                    f"attribute {tag} is {placed.get(str(tag).upper())!r}, expected {value!r}")
+
     return problems
 
 
@@ -183,7 +302,8 @@ def verify(
             )
 
         problems = _compare_geometry(
-            primitive.kind, primitive.params, entity.geometry, tolerance
+            primitive.kind, primitive.params, entity.geometry, tolerance,
+            primitive.derivation,
         )
         bounds = (primitive.derivation or {}).get("cell_bounds")
         if bounds and method == "autocad_readback":
@@ -259,6 +379,8 @@ def compare_saved_model_space(program, execution, native, tolerance=TOLERANCE) -
         native_type = {
             "AcDbLine": "LINE", "AcDbPolyline": "LWPOLYLINE", "AcDbCircle": "CIRCLE",
             "AcDbArc": "ARC", "AcDbText": "TEXT", "AcDbLeader": "LEADER",
+            "AcDbEllipse": "ELLIPSE", "AcDbMText": "MTEXT", "AcDbHatch": "HATCH",
+            "AcDbBlockReference": "INSERT",
         }.get(object_name, "DIMENSION" if object_name.endswith("Dimension") else object_name)
         if wanted_type != native_type or primitive.layer != entity["layer"]:
             issues.append(f"{primitive.id}: native type or layer differs")
@@ -271,12 +393,43 @@ def compare_saved_model_space(program, execution, native, tolerance=TOLERANCE) -
             "measurement": data.get("Measurement"), "extension_1": data.get("ExtLine1Point"),
             "extension_2": data.get("ExtLine2Point"),
         }
-        for name, key in (("radius", "Radius"), ("height", "Height"), ("width_factor", "ScaleFactor")):
+        for name, key in (
+            ("radius", "Radius"), ("height", "Height"), ("width_factor", "ScaleFactor"),
+            ("major_axis", "MajorAxis"), ("ratio", "RadiusRatio"),
+            ("width", "Width"), ("attachment", "AttachmentPoint"),
+            ("pattern", "PatternName"), ("scale", "PatternScale"),
+            ("area", "Area"), ("loops", "NumberOfLoops"),
+            ("name", "Name"), ("x_scale", "XScaleFactor"), ("y_scale", "YScaleFactor"),
+        ):
             if key in data:
                 geometry[name] = data[key]
+        if native_type == "MTEXT":
+            geometry["position"] = data.get("InsertionPoint")
+        if native_type in ("HATCH", "INSERT", "ELLIPSE"):
+            # Rotation and the pattern angle are stored in radians; the plan and
+            # the AutoLISP echo both speak degrees.
+            for name, key in (("angle", "PatternAngle"), ("rotation", "Rotation")):
+                if key in data:
+                    geometry[name] = math.degrees(data[key])
+        if native_type == "INSERT":
+            geometry["position"] = data.get("InsertionPoint")
+            geometry["attributes"] = [
+                {"tag": item.get("tag"), "value": item.get("text")}
+                for item in (data.get("Attributes") or [])
+            ]
+        for name, key in (
+            ("start_param", "StartParameter"), ("end_param", "EndParameter"),
+        ):
+            if key in data:
+                geometry[name] = math.degrees(data[key])
         for name, key in (("start_angle", "StartAngle"), ("end_angle", "EndAngle")):
             if key in data:
                 geometry[name] = math.degrees(data[key])
+        if primitive.kind == "add_angular_dimension" and geometry.get("measurement") is not None:
+            # COM reports an angular measurement in radians. The plan and the
+            # AutoLISP echo both speak degrees, so converting here keeps the two
+            # verification stages comparing the same quantity.
+            geometry["measurement"] = math.degrees(geometry["measurement"])
         coordinates = data.get("Coordinates", [])
         stride = 3 if native_type == "LEADER" else 2
         geometry["points"] = [coordinates[i:i + 2] for i in range(0, len(coordinates), stride)]
@@ -285,7 +438,9 @@ def compare_saved_model_space(program, execution, native, tolerance=TOLERANCE) -
             alignment = data.get("Alignment", -1)
             geometry["horizontal_justification"] = alignment - 9
             geometry["vertical_justification"] = 2 if alignment in (9, 10, 11) else -1
-        mismatches = _compare_geometry(primitive.kind, primitive.params, geometry, tolerance)
+        mismatches = _compare_geometry(
+            primitive.kind, primitive.params, geometry, tolerance, primitive.derivation
+        )
         bounds = (primitive.derivation or {}).get("cell_bounds")
         if bounds:
             box = data.get("BoundingBox")

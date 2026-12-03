@@ -26,6 +26,8 @@
              "core/entities.lsp"
              "core/annotations.lsp"
              "core/dimensions.lsp"
+             "core/hatches.lsp"
+             "core/blocks.lsp"
              "core/runner.lsp")
   (ai:load-file f))
 

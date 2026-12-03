@@ -1,0 +1,1 @@
+Draw the plate outline and all six holes from the input. Use GEOMETRY and HOLES layers. Add overall horizontal and vertical linear dimensions outside the plate with 25 mm offset. Do not add other holes.

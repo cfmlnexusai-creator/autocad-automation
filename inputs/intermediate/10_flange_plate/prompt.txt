@@ -1,0 +1,1 @@
+Draw the outer flange circle and central bore using the supplied center and diameters. Draw all eight bolt holes at their supplied coordinates with their specified diameters. Use GEOMETRY and HOLES layers. Do not add a bolt pitch circle or other geometry.

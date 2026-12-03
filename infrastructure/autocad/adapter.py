@@ -279,7 +279,9 @@ class DryRunAdapter:
                         handle=format(handle, "X"),
                         entity_type=EXPECTED_ENTITY_TYPE.get(primitive.kind, "UNKNOWN"),
                         layer=primitive.layer or "0",
-                        geometry=_echo_geometry(primitive.kind, primitive.params),
+                        geometry=_echo_geometry(
+                            primitive.kind, primitive.params, primitive.derivation
+                        ),
                     )
                 )
                 if primitive.layer:
@@ -314,7 +316,7 @@ class DryRunAdapter:
         )
 
 
-def _echo_geometry(kind: str, params: dict) -> dict:
+def _echo_geometry(kind: str, params: dict, derivation: dict | None = None) -> dict:
     """Mirror what AutoLISP would report, so verification exercises the same code."""
     if kind == "draw_line":
         return {"start": params["start"][:2], "end": params["end"][:2]}
@@ -349,5 +351,58 @@ def _echo_geometry(kind: str, params: dict) -> dict:
             "measurement": math.dist(params["start"][:2], params["end"][:2]),
             "definition_point": params["dim_line"][:2],
             "kind": params.get("kind", "aligned"),
+        }
+    if kind == "draw_ellipse":
+        return {
+            "center": params["center"][:2],
+            "major_axis": params["major_axis"][:2],
+            "ratio": params["ratio"],
+            "start_param": params["start_param"],
+            "end_param": params["end_param"],
+        }
+    if kind == "add_mtext":
+        from infrastructure.autocad.drawing_verifier import ATTACHMENT_CODES
+
+        return {
+            "position": params["position"][:2],
+            "text": params["text"],
+            "height": params["height"],
+            "width": params["width"],
+            "attachment": ATTACHMENT_CODES[params.get("attachment", "top_left")],
+            "rotation": params.get("rotation", 0.0),
+        }
+    if kind == "add_hatch":
+        from domain.geometry import polygon_area
+
+        return {
+            "pattern": params["pattern"],
+            "scale": params["scale"],
+            "angle": params.get("angle", 0.0),
+            "loops": 1 + len(params.get("islands") or []),
+            "area": polygon_area(params["points"]) - sum(
+                polygon_area(island) for island in params.get("islands") or []
+            ),
+        }
+    if kind in (
+        "add_radial_dimension", "add_angular_dimension", "add_ordinate_dimension"
+    ):
+        # A dry run cannot measure anything, so it echoes the value Python
+        # predicted. That checks the plan is self-consistent and nothing more;
+        # only a live readback is evidence the dimension measures it.
+        return {
+            "measurement": (derivation or {}).get("expected_measurement"),
+            "kind": params.get("kind", kind.replace("add_", "").replace("_dimension", "")),
+        }
+    if kind == "insert_block":
+        return {
+            "name": params["name"],
+            "position": params["position"][:2],
+            "x_scale": params["x_scale"],
+            "y_scale": params["y_scale"],
+            "rotation": params.get("rotation", 0.0),
+            "attributes": [
+                {"tag": tag, "value": value}
+                for tag, value in params.get("attributes") or []
+            ],
         }
     return {}
