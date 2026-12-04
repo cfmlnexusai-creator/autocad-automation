@@ -76,6 +76,10 @@ class Settings:
     max_clarification_turns: int = 3
     #: How many times the planner may be asked to complete an incomplete plan.
     max_requirement_corrections: int = 2
+    #: Hard ceiling on correction rounds. Rounds beyond
+    #: max_requirement_corrections are granted only while each one strictly
+    #: improves the requirement report.
+    max_correction_ceiling: int = 5
     #: Run the labelled AI-assisted pass over requirements arithmetic cannot settle.
     semantic_requirement_review: bool = True
 
@@ -159,6 +163,9 @@ class Settings:
 
         s.max_requirement_corrections = int(
             pick("MAX_REQUIREMENT_CORRECTIONS") or s.max_requirement_corrections
+        )
+        s.max_correction_ceiling = int(
+            pick("MAX_CORRECTION_CEILING") or s.max_correction_ceiling
         )
         s.semantic_requirement_review = flag("SEMANTIC_REQUIREMENT_REVIEW", "1")
 

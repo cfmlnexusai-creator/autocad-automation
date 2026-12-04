@@ -3115,6 +3115,159 @@ check("unpredictable edits are declared with a reason, not hidden",
       and all(_support["unsupported_edits"].values()))
 
 
+section("16. A hatch must not claim material over a void")
+
+from domain.validators.hatch_voids import check_hatch_voids as _check_voids
+from domain.validators.hatch_voids import point_in_polygon as _in_polygon
+
+_SQUARE = [[0, 0], [100, 0], [100, 100], [0, 100]]
+_HOLE = [[40, 40], [60, 40], [60, 60], [40, 60]]
+
+
+def _hatch_plan(islands, *extra):
+    return DrawingPlan(
+        job_id="HATCH-CHECK", drawing_name="t",
+        planner=PlannerInfo(mode="replay", prompt_version="x", tool_schema_version="x"),
+        output=PlanOutput(dwg_name="t.dwg"),
+        operations=[
+            {"id": "L1", "type": "create_layer", "name": "A", "color": 1},
+            {"id": "H1", "type": "add_hatch", "layer": "A", "points": _SQUARE,
+             "islands": islands, "pattern": "ANSI31"},
+            *extra,
+        ],
+    )
+
+
+def _voids(plan):
+    return _check_voids(plan, expand_plan(plan, {}))
+
+
+check("a point inside a polygon is inside", _in_polygon((50, 50), _SQUARE))
+check("a point outside is outside", not _in_polygon((150, 50), _SQUARE))
+check("a point on the edge counts as inside", _in_polygon((0, 50), _SQUARE))
+
+_closed_void = {"id": "V1", "type": "draw_polyline", "layer": "A",
+                "points": _HOLE, "closed": True}
+
+check("an undeclared closed shape inside a hatch is reported",
+      len(_voids(_hatch_plan([], _closed_void))) == 1)
+check("the same shape declared as an island is not reported",
+      _voids(_hatch_plan([_HOLE], _closed_void)) == [])
+check("the finding names the operation that drew the void",
+      _voids(_hatch_plan([], _closed_void))[0]["undeclared_voids"][0]["operation_id"] == "V1")
+
+check("an undeclared circular hole is reported",
+      len(_voids(_hatch_plan([], {"id": "V5", "type": "draw_circle", "layer": "A",
+                                  "center": [50, 50], "radius": 10}))) == 1)
+
+check("a shape outside the hatch boundary is not reported",
+      _voids(_hatch_plan([], {"id": "V2", "type": "draw_polyline", "layer": "A",
+                              "points": [[200, 200], [220, 200], [220, 220], [200, 220]],
+                              "closed": True})) == [])
+check("an open polyline claims no material, so it is not reported",
+      _voids(_hatch_plan([], {"id": "V3", "type": "draw_polyline", "layer": "A",
+                              "points": _HOLE, "closed": False})) == [])
+check("a label inside the hatch is not a void",
+      _voids(_hatch_plan([], {"id": "V4", "type": "add_text", "layer": "A",
+                              "position": [50, 50], "text": "SECTION", "height": 5})) == [])
+check("the boundary drawn as its own polyline is the edge, not a void",
+      _voids(_hatch_plan([], {"id": "V6", "type": "draw_polyline", "layer": "A",
+                              "points": _SQUARE, "closed": True})) == [])
+check("a hatch with nothing inside it is not reported", _voids(_hatch_plan([])) == [])
+
+_many = _hatch_plan([], _closed_void,
+                    {"id": "V7", "type": "draw_circle", "layer": "A",
+                     "center": [20, 20], "radius": 5})
+_found = _voids(_many)
+check("every undeclared void is listed, not just the first",
+      len(_found) == 1 and len(_found[0]["undeclared_voids"]) == 2)
+
+_report = verify_requirements(_hatch_plan([], _closed_void),
+                              expand_plan(_hatch_plan([], _closed_void), {}), {})
+check("an undeclared void fails the requirement report",
+      not _report.passed and len(_report.hatch_voids) == 1)
+check("the feedback tells the planner to add the island, not drop the hatch",
+      "islands" in _report.as_feedback() and "Do not" in _report.as_feedback())
+
+_waved = verify_requirements(_hatch_plan([], _closed_void),
+                             expand_plan(_hatch_plan([], _closed_void), {}), {})
+merge_semantic_review(_waved, {item.requirement_id: {"status": "satisfied",
+                                                     "reason": "looks filled"}
+                               for item in _waved.coverage})
+check("the semantic pass cannot wave away a hatch over a void",
+      not _waved.passed and len(_waved.hatch_voids) == 1)
+
+_clean = verify_requirements(_hatch_plan([_HOLE], _closed_void),
+                             expand_plan(_hatch_plan([_HOLE], _closed_void), {}), {})
+check("a correctly islanded hatch raises no finding", not _clean.hatch_voids)
+
+# -- islands named as operations, for geometry the engine places -----------
+def _array_plan(island_ops, pitch=80.0):
+    return DrawingPlan(
+        job_id="ISLAND-OPS", drawing_name="t",
+        planner=PlannerInfo(mode="replay", prompt_version="x", tool_schema_version="x"),
+        output=PlanOutput(dwg_name="t.dwg"),
+        operations=[
+            {"id": "L1", "type": "create_layer", "name": "A", "color": 1},
+            {"id": "HOLES", "type": "array_pattern", "layer": "A",
+             "shape": {"shape": "circle", "center": [pitch, 0.0], "radius": 13.0},
+             "placement": {"pattern": "polar", "center": [0.0, 0.0], "count": 6,
+                           "fill_angle": 360.0, "rotate_items": False}},
+            {"id": "BOSS", "type": "draw_polygon", "layer": "A", "center": [0.0, 0.0],
+             "sides": 6, "radius": 40.0, "rotation": 0.0},
+            {"id": "H1", "type": "add_hatch", "layer": "A",
+             "points": [[-200.0, -120.0], [200.0, -120.0], [200.0, 120.0], [-200.0, 120.0]],
+             "island_operations": island_ops, "pattern": "ANSI31"},
+        ],
+    )
+
+
+_named = _array_plan(["BOSS", "HOLES"])
+_named_program = expand_plan(_named, {})
+_named_hatch = next(p for p in _named_program.primitives if p.kind == "add_hatch")
+check("an array's generated holes become islands the planner never had to list",
+      _named_hatch.derivation["islands_from_operations"] == 7,
+      str(_named_hatch.derivation.get("islands_from_operations")))
+check("naming the operations satisfies the void check",
+      _check_voids(_named, _named_program) == [])
+
+_unnamed = _array_plan([])
+_unnamed_found = _check_voids(_unnamed, expand_plan(_unnamed, {}))
+check("without island_operations every generated hole is reported",
+      len(_unnamed_found) == 1
+      and len(_unnamed_found[0]["undeclared_voids"]) == 7,
+      str(len(_unnamed_found[0]["undeclared_voids"]) if _unnamed_found else 0))
+
+_partial_ops = _array_plan(["BOSS"])
+_partial_found = _check_voids(_partial_ops, expand_plan(_partial_ops, {}))
+check("declaring only some of them still reports the rest",
+      len(_partial_found[0]["undeclared_voids"]) == 6)
+
+for _ops, _label, _fragment in [
+    (["NOPE"], "an operation that does not exist", "draws no closed outline"),
+    (["H1"], "the hatch itself", "cannot be its own island"),
+    (["L1"], "an operation that draws no outline", "draws no closed outline"),
+]:
+    try:
+        expand_plan(_array_plan(_ops), {})
+        check(f"{_label} is refused as an island source", False, "accepted")
+    except PlanExpansionError as _exc:
+        check(f"{_label} is refused as an island source", _fragment in str(_exc), str(_exc)[:70])
+
+try:
+    # A pitch circle too big for the plate puts holes outside the boundary.
+    expand_plan(_array_plan(["HOLES"], pitch=150.0), {})
+    check("an island reaching outside the boundary is refused", False, "accepted")
+except PlanExpansionError as _exc:
+    check("an island reaching outside the boundary is refused",
+          "not inside the hatch boundary" in str(_exc), str(_exc)[:80])
+
+check("the predicted area is the boundary less every island",
+      abs(_named_hatch.derivation["expected_area"] - 88677.933) < 0.01,
+      str(_named_hatch.derivation["expected_area"]))
+
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pc2-job", type=Path, help="Also verify an exported PC2 job.")
 args = parser.parse_args()

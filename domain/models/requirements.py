@@ -261,6 +261,9 @@ class RequirementReport(BaseModel):
     #: holds the right values in the right places, so tables are checked
     #: against their source records directly.
     table_integrity: list[dict] = Field(default_factory=list)
+    #: Hatches that fill over closed geometry nobody declared as an island, so
+    #: the drawing shows material where the part has a void.
+    hatch_voids: list[dict] = Field(default_factory=list)
     #: Capability invariants verified from source provenance: operation type,
     #: dataset, source record, source field, expected and actual value.
     invariants: list[dict] = Field(default_factory=list)
@@ -294,6 +297,12 @@ class RequirementReport(BaseModel):
         Includes the stated-value findings: without them, two rounds of the
         same unrealised dimension would read as two different failures and the
         loop would keep paying for another attempt.
+
+        It also has to include the hatch voids, and by which operations rather
+        than how many. Without that, a round that declared two of three
+        islands changed nothing the signature could see, so a strictly better
+        plan was rejected as a repeat and the drawing was abandoned with faults
+        that had already been fixed.
         """
         return frozenset(
             [(item.requirement_id, item.status, item.note)
@@ -301,11 +310,26 @@ class RequirementReport(BaseModel):
             + [(finding["requirement_id"], "stated_value",
                 ",".join(f"{value:g}" for value in finding["missing"]))
                for finding in self.stated_values]
+            + [(finding["operation_id"], "hatch_void",
+                ",".join(sorted({void["operation_id"]
+                                 for void in finding["undeclared_voids"]})))
+               for finding in self.hatch_voids]
         )
 
-    def progress(self) -> tuple[int, int, int, int]:
+    @property
+    def undeclared_void_count(self) -> int:
+        """Voids a hatch covers, counted individually.
+
+        Counting the findings instead would rank a hatch over eleven
+        undeclared holes level with one over a single hole, and a correction
+        that fixed ten of them would read as no progress at all.
+        """
+        return sum(len(finding["undeclared_voids"]) for finding in self.hatch_voids)
+
+    def progress(self) -> tuple[int, int, int, int, int]:
         return (sum(item.mandatory for item in self.satisfied), -len(self.contradictions),
-                -sum(item.mandatory for item in self.gaps), -len(self.stated_values))
+                -sum(item.mandatory for item in self.gaps), -len(self.stated_values),
+                -self.undeclared_void_count)
 
     def as_feedback(self) -> str:
         """Rendered for the AI when a plan has to be completed."""
@@ -331,6 +355,27 @@ class RequirementReport(BaseModel):
                 lines.append(f"    evidence: {line}")
             if item.operation_ids:
                 lines.append(f"    Claiming operations: {item.operation_ids}")
+        for finding in self.hatch_voids:
+            lines.append(
+                f"- {finding['operation_id']} [hatch covers undeclared voids]: "
+                f"{finding['message']}"
+            )
+            for void in finding["undeclared_voids"][:6]:
+                lines.append(
+                    f"    {void['operation_id']} ({void['kind']} on "
+                    f"{void['layer']}) lies inside the hatch boundary"
+                )
+            named = sorted({void["operation_id"]
+                            for void in finding["undeclared_voids"]})
+            lines.append(
+                "    Set this hatch's `island_operations` to "
+                f"{named}. That names the operations whose outlines are the "
+                "voids, and the engine resolves them during expansion -- which "
+                "is the only way to island geometry it places itself, such as "
+                "an array of holes whose positions are not in your plan. Do not "
+                "remove the hatch or shrink its boundary to silence this: the "
+                "section still needs its fill."
+            )
         for finding in self.stated_values:
             lines.append(
                 f"- {finding['requirement_id']} [stated value not drawn]: "

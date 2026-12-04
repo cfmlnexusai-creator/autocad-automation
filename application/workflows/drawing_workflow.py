@@ -52,6 +52,13 @@ from infrastructure.ai.requirement_checker import review as semantic_review
 from infrastructure.logging.setup import get_logger
 
 
+def _progress_detail(report) -> str:
+    """The progress tuple in words, for a rejection message worth reading."""
+    satisfied, contradictions, gaps, stated, voids = report.progress()
+    return (f"satisfied {satisfied}, contradictions {-contradictions}, "
+            f"gaps {-gaps}, unrealised values {-stated}, hatch voids {-voids}")
+
+
 def revision_rejection(previous, candidate, current, revised) -> str | None:
     if candidate.requirements != previous.requirements:
         return "The revision changed the confirmed requirement contract."
@@ -66,7 +73,11 @@ def revision_rejection(previous, candidate, current, revised) -> str | None:
             and revised.signature() == current.signature()):
         return "The revision repeated the same unresolved failures."
     if revised.progress() <= current.progress():
-        return "The revision did not improve completeness."
+        # Say which measure failed to improve. "Did not improve" with no
+        # numbers cost a live run to diagnose when a candidate with fewer
+        # faults was rejected.
+        return ("The revision did not improve completeness: "
+                f"{_progress_detail(current)} -> {_progress_detail(revised)}.")
     return None
 
 
@@ -239,12 +250,20 @@ class DrawingWorkflow:
             # A stated value that nothing drawn expresses is as correctable as a
             # coverage gap, and leaving it out of this condition meant the one
             # finding that caught a wrong-sized drawing never got a round.
+            # Correction is bounded, but surrendering while it is still
+            # converging wastes the rounds already paid for. A round that
+            # strictly improves the report buys another, up to a hard ceiling.
+            previous_progress = None
             while (
                 not requirements.passed
                 and (requirements.gaps or requirements.contradictions
-                     or requirements.stated_values)
-                and corrections < self.settings.max_requirement_corrections
+                     or requirements.stated_values or requirements.hatch_voids)
+                and (corrections < self.settings.max_requirement_corrections
+                     or (previous_progress is not None
+                         and requirements.progress() > previous_progress
+                         and corrections < self.settings.max_correction_ceiling))
             ):
+                previous_progress = requirements.progress()
                 feedback = requirements.as_feedback()
                 log.warning("Plan incomplete (round %d):\n%s", corrections + 1, feedback)
                 if any(table.get("overflow") for table in requirements.table_integrity):

@@ -45,7 +45,7 @@ Baseline commit for this work: `c7a5154`.
   modes and the registry gates (every entity-creating primitive declares a DXF
   type, is dispatched by the runner, and every library file is loaded).
   Section 14 covers the stated-value check and the coincident-geometry check.
-  378 checks pass (section 15 covers the native entity edits).
+  404 checks pass (section 15 covers the native entity edits, section 16 the hatch voids).
 - [x] Nested engineering JSON is usable as written: a named nested object
   becomes a one-record sheet whatever it contains, a short numeric array
   becomes one column per ordinate, and a list of plain values becomes indexed
@@ -138,10 +138,42 @@ Six defects in the engine were found by running it, not by reading it:
 
 ### Still open in Stage B
 
-- [ ] Hatch islands. A section fill laid over the boss, the slot and the holes
-  claims solid material where the part has none, and no stated number can
-  express it. It needs a geometric check: geometry of other operations that
-  falls inside a hatch boundary and is not an island.
+- [x] Hatch islands. `domain/validators/hatch_voids.py` compares each hatch
+  boundary with the geometry drawn around it and reports any closed shape
+  wholly inside it that is not a declared island. Only closed shapes count: a
+  line, a dimension or a label over a hatched region claims nothing about
+  material. The finding fails the requirement report, drives a correction, and
+  the semantic pass cannot wave it away.
+
+  Run over the jobs already on disk it found the fault in every one of the nine
+  bearing-plate drawings, including the accepted
+  `JOB-20261203-165321-764e`, whose hatch covers the boss, the slot and all
+  eight bolt holes. Four other jobs with hatches produced no finding.
+
+  Three live runs then showed the correct drawing was not expressible. The
+  eight bolt holes come from `array_pattern`, so the engine places them and the
+  planner has never seen their coordinates; it cannot list them as islands
+  however the feedback is worded. `add_hatch` now takes `island_operations`,
+  the ids of the operations whose outlines are the voids, resolved during
+  expansion in the same way a `*_from_data` operation resolves a dataset.
+
+  Verified natively with `python tools/verify_hatch_islands.py`: seven islands
+  resolved from two named operations, AutoCAD reported eight loops, and the
+  area it measured equalled the predicted 88677.933 exactly. A circular void is
+  taken round at 32 segments in both the expander and the check, so a hole is
+  recognised as its own island; that approximation leaves the filled area about
+  20 units above the true value for six 13-radius holes, which is recorded here
+  rather than hidden.
+
+  Two defects came out of that verification. The signature used to decide
+  whether a correction is repeating itself ignored hatch voids, so a round that
+  declared two of three islands looked like no change and a strictly better
+  plan was thrown away. The progress ranking counted hatches-with-findings
+  rather than voids, so fixing ten of eleven holes scored as no progress. Both
+  are fixed and covered. Separately, the expander subtracted island areas
+  without checking the islands were inside the boundary, so an island hanging
+  outside produced a wrong predicted area and a failure with a number instead
+  of a reason; that is now refused at expansion with the operation named.
 - [x] Modification operations on an existing drawing. `move`, `copy`,
   `rotate`, `scale`, `delete` and `set_layer` apply by handle through
   AutoCAD's own methods, alongside the existing circle-radius and text edits.
@@ -176,6 +208,28 @@ Six defects in the engine were found by running it, not by reading it:
 - [ ] Paper-space layouts and viewports. Probed and reachable (`AddPViewport`
   with `CustomScale`); not yet exposed as operations. Sheets are composed in
   model space.
+
+### Correction behaviour, measured
+
+Five live bearing-plate runs while the hatch work was in progress:
+
+| Run | Undeclared voids | Outcome |
+| --- | --- | --- |
+| 1 | 3 -> 1 | correction budget exhausted, refused to draw |
+| 2 | 3 -> 1 -> 3 | regression rejected, best plan kept, refused to draw |
+| 3 | 11 -> 1 -> 2 | regression rejected, best plan kept, refused to draw |
+| 4 | 9 -> 9 | repeat rejected on the first round, stopped paying |
+| 5 | n/a | planner looped on `calculate_rectangle_vertices` and never submitted |
+
+Every one refused to publish a drawing that claims material over a void, which
+is the behaviour wanted. None of them converged to zero, which is why
+`island_operations` exists: runs 1 to 4 were being asked for something they
+could not express. Run 5 is the already-recorded planner reliability variance
+on this sample, not a hatch problem.
+
+Correction rounds beyond `max_requirement_corrections` are now granted only
+while each round strictly improves the report, up to `max_correction_ceiling`.
+Surrendering mid-convergence wasted the rounds already paid for.
 
 ## Stage C - MCP integration
 

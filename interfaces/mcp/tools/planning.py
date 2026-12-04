@@ -100,6 +100,14 @@ def register(mcp) -> None:
             "operations": [_summarise(name, schemas[name]) for name in SUPPORTED_OPERATIONS],
             "not_implemented": NOT_IMPLEMENTED,
             "how_to_choose": {
+                "a_section_is_hatched_over_holes_or_bosses": (
+                    "add_hatch takes island_operations: the ids of the operations "
+                    "whose outlines are voids in the fill. Use it for anything the "
+                    "engine places, such as an array of bolt holes, whose positions "
+                    "are computed during expansion and are not in your plan. A hatch "
+                    "laid over an undeclared void claims material that is not there "
+                    "and fails verification."
+                ),
                 "the_output_is_a_table_or_schedule": (
                     "Use draw_table_from_data. One operation draws the whole table: "
                     "Python computes every border, heading and cell position and "

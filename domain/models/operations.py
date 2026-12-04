@@ -402,6 +402,17 @@ class AddHatch(BaseOperation):
     layer: str
     points: list[Point] = Field(min_length=3, max_length=500)
     islands: list[list[Point]] = Field(default_factory=list, max_length=50)
+    island_operations: list[str] = Field(
+        default_factory=list,
+        max_length=50,
+        description=(
+            "Ids of earlier operations whose closed outlines are voids in this "
+            "hatch. Use this for anything the engine places -- an array of bolt "
+            "holes has no coordinates you could list, because they are computed "
+            "during expansion. The outlines are resolved then and added to "
+            "`islands`."
+        ),
+    )
     pattern: str = Field(
         default="ANSI31", min_length=1, max_length=34,
         description="A predefined AutoCAD pattern name, or SOLID for a solid fill.",

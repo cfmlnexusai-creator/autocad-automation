@@ -119,6 +119,57 @@ def _place(point, offset, place_angle: float, origin) -> list[float]:
     return moved
 
 
+
+#: Primitive kinds whose outline can serve as a hatch island.
+_ISLAND_KINDS = frozenset({"draw_circle", "draw_rectangle", "draw_polygon", "draw_polyline"})
+
+
+def _island_outlines(hatch, primitives) -> list[list[list[float]]]:
+    """Closed outlines of the operations a hatch names as its voids."""
+    if not hatch.island_operations:
+        return []
+    import math as _math
+
+    wanted = list(dict.fromkeys(hatch.island_operations))
+    by_operation: dict[str, list] = {}
+    for primitive in primitives:
+        if primitive.plan_operation_id in wanted and primitive.kind in _ISLAND_KINDS:
+            by_operation.setdefault(primitive.plan_operation_id, []).append(primitive)
+
+    outlines: list[list[list[float]]] = []
+    for operation_id in wanted:
+        if operation_id == hatch.id:
+            raise PlanExpansionError(
+                f"operation {hatch.id}: a hatch cannot be its own island",
+                details={"operation": hatch.id},
+            )
+        found = by_operation.get(operation_id)
+        if not found:
+            raise PlanExpansionError(
+                f"operation {hatch.id}: island_operations names {operation_id!r}, which "
+                "draws no closed outline before this hatch. Name an operation that "
+                "draws a circle, rectangle, polygon or closed polyline, and place it "
+                "earlier in the plan.",
+                details={"operation": hatch.id, "island_operation": operation_id},
+            )
+        for primitive in found:
+            params = primitive.params or {}
+            if primitive.kind == "draw_circle":
+                centre, radius = params.get("center"), float(params.get("radius") or 0)
+                if radius <= 0:
+                    continue
+                # A hatch boundary is a polygon, so a circular void is taken
+                # round at a fixed resolution. Verification compares the area
+                # this produces, not the ideal circle.
+                outlines.append([
+                    [centre[0] + radius * _math.cos(2 * _math.pi * i / 32),
+                     centre[1] + radius * _math.sin(2 * _math.pi * i / 32)]
+                    for i in range(32)
+                ])
+            elif params.get("closed") and len(params.get("points") or []) >= 3:
+                outlines.append([[float(p[0]), float(p[1])] for p in params["points"]])
+    return outlines
+
 def expand_plan(
     plan: DrawingPlan, datasets: dict[str, NormalizedDataset] | None = None,
     standards: dict | None = None,
@@ -493,6 +544,11 @@ def expand_plan(
         elif kind == "add_hatch":
             points = [p[:2] for p in op.points]
             islands = [[p[:2] for p in island] for island in op.islands]
+            # Outlines of operations named as voids. They are already expanded,
+            # so an array's generated positions are available here even though
+            # the planner never saw them.
+            resolved = _island_outlines(op, primitives)
+            islands.extend(resolved)
             try:
                 area = polygon_area(points) - sum(polygon_area(i) for i in islands)
             except ValueError as exc:
@@ -502,6 +558,21 @@ def expand_plan(
                     f"operation {op.id}: the islands cover the whole hatch boundary",
                     details={"operation": op.id},
                 )
+            # An island reaching outside the boundary is a planning mistake. Its
+            # area would be subtracted in full while AutoCAD clips it, so the
+            # predicted area would be wrong and verification would fail with a
+            # number instead of a reason.
+            from domain.validators.hatch_voids import point_in_polygon as _inside
+            for index, island in enumerate(islands):
+                outside = [v for v in island if not _inside(v, points)]
+                if outside:
+                    raise PlanExpansionError(
+                        f"operation {op.id}: island {index} is not inside the hatch "
+                        f"boundary ({len(outside)} of {len(island)} vertices fall "
+                        "outside). An island must be a void within the filled "
+                        "region; check the boundary or the feature position.",
+                        details={"operation": op.id, "island": index},
+                    )
             emit(op.id, "add_hatch", op.layer,
                  {"points": points, "islands": islands, "pattern": op.pattern,
                   "scale": op.scale, "angle": op.angle},
@@ -511,6 +582,8 @@ def expand_plan(
                      # for the hatch, which is what proves the boundary closed.
                      "expected_area": area,
                      "islands": len(islands),
+                     "islands_from_operations": len(resolved),
+                     "island_operations": list(op.island_operations),
                  })
 
         elif kind == "add_radial_dimension":

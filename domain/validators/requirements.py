@@ -31,6 +31,7 @@ from domain.validators.invariants import (
 )
 from domain.models.operations import PRIMITIVE_KINDS_BY_OPERATION
 from domain.models.program import ENTITIES_PER_PRIMITIVE
+from domain.validators.hatch_voids import check_hatch_voids
 from domain.validators.stated_values import check_stated_values
 from domain.models import (
     DrawingPlan,
@@ -593,9 +594,11 @@ def verify_requirements(
     contradictions.extend(coincident_geometry(program))
 
     stated = check_stated_values(plan, program)
-    passed = not mandatory_gaps and not contradictions and not stated
+    voids = check_hatch_voids(plan, program)
+    passed = not mandatory_gaps and not contradictions and not stated and not voids
     return RequirementReport(
         stated_values=stated,
+        hatch_voids=voids,
         job_id=plan.job_id,
         plan_hash=plan.plan_hash(),
         passed=passed,
@@ -639,5 +642,6 @@ def merge_semantic_review(
     # arithmetic over the drawn geometry, so the AI pass cannot wave it away --
     # for the same reason a count that came up short stays short.
     report.passed = (not mandatory_gaps and not report.contradictions
-                     and not still_unverified and not report.stated_values)
+                     and not still_unverified and not report.stated_values
+                     and not report.hatch_voids)
     return report
