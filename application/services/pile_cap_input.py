@@ -23,7 +23,7 @@ def prepare_pile_cap_input(job_id: str, paths: list[str], store: DatasetStore) -
             data = json.loads(raw.decode("utf-8-sig"))
         except (OSError, ValueError):
             continue  # General JSON inspection reports its own input errors.
-        if not isinstance(data, dict) or data.get("format") != FORMAT:
+        if not isinstance(data, dict) or data.get("format") not in (FORMAT, "pile-cap-view/1"):
             continue
         if len(paths) != 1:
             raise InputValidationError("Supply the one complete pile-cap detail specification.")
@@ -35,7 +35,7 @@ def prepare_pile_cap_input(job_id: str, paths: list[str], store: DatasetStore) -
         row = {"source_row": 1, "specification": source.model_dump_json(),
                "sha256": hashlib.sha256(raw).hexdigest()}
         store.save(job_id, NormalizedDataset(
-            name=DATASET, sheet=FORMAT, source_file=str(path.resolve()), header_row=1,
+            name=DATASET, sheet=source.format, source_file=str(path.resolve()), header_row=1,
             fields=[FieldMapping(field=key, source_header=key, kind="text")
                     for key in ("specification", "sha256")],
             records=[row], raw_records=[row],

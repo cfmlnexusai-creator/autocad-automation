@@ -42,7 +42,11 @@ def register(mcp) -> None:
         except (DatasetError, IndexError, ValueError, KeyError):
             return {"ok": False, "error": "No prepared pile-cap detail input for this job."}
         return {"ok": True, "dataset": DATASET, "operation": "draw_pile_cap_detail",
-                "status": source.status, "views": [view.side for view in source.views],
+                "requirement_template": {"id":"R1","text":"Draw all specified objects in the supplied view detail",
+                    "kind":"geometry","origin":"input_file","mandatory":True,"table":None,"invariant":None,
+                    "coverage":{"dataset":DATASET,"mode":"at_least_one","field":None,"tolerance":1.0,"entity_kinds":None}},
+                "submission_guidance":"Use this single requirement and satisfies [R1]. Use the exact source file path below.",
+                "source_file":data.source_file, "status": source.status, "views": [view.side for view in source.views],
                 "operation_counts": dict(Counter(op.type for op in compile_pile_cap_detail(source)))}
 
     @mcp.tool()

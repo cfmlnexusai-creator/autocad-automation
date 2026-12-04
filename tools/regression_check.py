@@ -3268,6 +3268,62 @@ check("the predicted area is the boundary less every island",
 
 
 
+section("Single-view structural details")
+from domain.pile_cap_detail import PileCapDetailInput, compile_pile_cap_detail
+from pydantic import ValidationError
+
+for view_file in sorted((Path(__file__).resolve().parents[1] / "inputs/engineering/client_level_demo").glob("*.json")):
+    source = PileCapDetailInput.model_validate_json(view_file.read_bytes())
+    components = compile_pile_cap_detail(source)
+    view = source.views[0]
+    check(f"{view_file.stem} expands the authored view and one leader per reinforcement mark",
+          sum(op.type == "add_leader" for op in components) == len(view.members.groups))
+    if view.side == "section":
+        altered = source.model_dump(mode="json")
+        altered["views"][0]["members"]["pile_sections"][0]["corner"][1] -= 100
+        try:
+            PileCapDetailInput.model_validate(altered)
+            rejected = False
+        except ValidationError:
+            rejected = True
+        check(f"{view_file.stem} rejects a pile disconnected from the soffit", rejected)
+
+section("Independent native leader review and bounded routing")
+from infrastructure.autocad.presentation_review import review_leaders
+from domain.leader_routing import intersections
+
+def native_leader(handle, coords):
+    return {"handle":handle, "type":"AcDbLeader","geometry":{"Coordinates":coords}}
+
+sample = {"model_space":[native_leader("11",[0,0,0,10,10,0]),
+                         native_leader("12",[0,10,0,10,0,0])]}
+check("saved leader review identifies a crossing by both handles",
+      review_leaders(sample)["issues"][0]["handles"] == ["11","12"])
+sample["model_space"][1]["geometry"]["Coordinates"] = [10,10,0,15,0,0]
+check("shared endpoint is not an interior crossing", review_leaders(sample)["passed"])
+for path in sorted((Path(__file__).resolve().parents[1] / "inputs/engineering/client_level_demo/reviewed").glob("*.json")):
+    detail = PileCapDetailInput.model_validate_json(path.read_bytes())
+    leaders = detail.views[0].leaders
+    check(f"{path.stem} authorized leader routing has no interior crossings",
+          all(not intersections(l.vertices,k.vertices) for i,l in enumerate(leaders) for k in leaders[:i]))
+
+section("Section slab and interrupted pile geometry")
+from domain.pile_cap import SectionMembers, compose_pile_cap_plan
+from pydantic import ValidationError
+sample_section = Path(__file__).resolve().parents[1] / "inputs/engineering/client_level_demo/reviewed/PC5-section.json"
+members = json.loads(sample_section.read_bytes())["views"][0]["members"]
+ops = {op.id:op for op in compose_pile_cap_plan(SectionMembers.model_validate(members))}
+check("section cap and shoulders form a single closed eight-vertex boundary",
+      ops["cap"].closed and len(ops["cap"].points)==8)
+check("pile break is open with two opposed arcs", not ops["pier1"].closed and ops["pier1"].bulges==[0,.5,-.5,0])
+members["slab"]["thickness"] = members["cap"]["size"][1]
+try:
+    SectionMembers.model_validate(members)
+    rejected=False
+except ValidationError:
+    rejected=True
+check("slab cannot consume the entire cap depth",rejected)
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pc2-job", type=Path, help="Also verify an exported PC2 job.")
 args = parser.parse_args()

@@ -776,7 +776,7 @@ def expand_plan(
             from domain.validators.plan import validate_plan
 
             dataset = dataset_for(op.dataset, op.id)
-            if len(dataset.records) != 1 or dataset.sheet != "pile-cap-detail/1":
+            if len(dataset.records) != 1 or dataset.sheet not in ("pile-cap-detail/1", "pile-cap-view/1"):
                 raise PlanExpansionError("Pile-cap detailing requires one prepared engineering input.")
             try:
                 source = PileCapDetailInput.model_validate_json(dataset.records[0]["specification"])

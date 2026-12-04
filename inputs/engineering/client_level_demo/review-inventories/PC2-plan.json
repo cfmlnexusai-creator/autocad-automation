@@ -1,0 +1,14 @@
+{
+  "reference": "sample2.png",
+  "required_text": [
+    "PILE CAP-PC2 (3NO'S)",
+    "SCALE 1:50",
+    "01"
+  ],
+  "required_dimensions_mm": [
+    4330,
+    4180,
+    1000,
+    1000
+  ]
+}

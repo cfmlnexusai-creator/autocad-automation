@@ -1,0 +1,23 @@
+{
+  "reference": "sample3.png",
+  "required_text": [
+    "SECTION-PC5",
+    "SW1",
+    "FOUNDATION",
+    "SSL -1.600",
+    "SCALE 1:50",
+    "01"
+  ],
+  "required_dimensions_mm": [
+    2090,
+    2000,
+    300,
+    400,
+    50,
+    75,
+    110,
+    1000,
+    1000,
+    1915
+  ]
+}

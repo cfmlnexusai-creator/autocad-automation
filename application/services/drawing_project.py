@@ -18,6 +18,9 @@ from infrastructure.autocad.reference_drawing import _sha256
 from infrastructure.autocad.revision_edits import apply_changes, expected_after, verify_revision
 
 
+from infrastructure.autocad.sheet_view import SheetView, check_view
+
+
 class CircleChange(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     handle: str = Field(pattern="^[0-9A-F]{1,16}$")
@@ -34,14 +37,14 @@ class TextChange(BaseModel):
 
 class RevisionPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    changes: list[CircleChange | TextChange | EntityEdit] = Field(max_length=200)
+    changes: list[CircleChange | TextChange | EntityEdit | SheetView] = Field(max_length=200)
     clarification: str
 
 
 REVISION_INSTRUCTIONS = (
     "Interpret the current user instruction against the inspected DWG and propose "
     "exact native edits by entity handle.\n"
-    "Available edits: resize a circle; reword single-line annotation; move, copy, "
+    "For a requested paper layout use create_sheet alone: one locked top viewport with its caption automatically placed 6 mm below its lower-left corner at 3 mm text height; this presentation default needs no clarification, paper coordinates in mm and model target in mm. Ask for missing placement or scale. Available edits: resize a circle; reword single-line annotation; move, copy, "
     "rotate or scale an entity; delete an entity; change an entity's layer. "
     "`supported_edits` lists the edits and the entity types a transform may name; "
     "do not propose anything outside it.\n"
@@ -135,7 +138,11 @@ def revise(settings, project, instruction, approve):
         usage = asdict(client.usage)
     if plan.clarification or not plan.changes:
         raise DrawingValidationError(plan.clarification or "No drawing edit was identified.")
-    expected = expected_after(native, plan.changes)
+    sheet = next((c for c in plan.changes if isinstance(c, SheetView)), None)
+    if sheet and (len(plan.changes) != 1 or native["insunits"] != 4 or
+                  sheet.layout.casefold() in {x["name"].casefold() for x in native["layouts"]}):
+        raise DrawingValidationError("A sheet needs a fresh layout name, millimetre units and its own revision.")
+    expected = native if sheet else expected_after(native, plan.changes)
     print("  Proposed revision", plan.model_dump_json())
     if not approve and input("  Apply this revision? [y/N] ").strip().lower() not in ("y","yes"):
         return None
@@ -148,9 +155,15 @@ def revise(settings, project, instruction, approve):
         shutil.copyfile(source, candidate)
         if _sha256(candidate) != parent["sha256"]:
             raise DrawingValidationError("Parent changed before execution.")
-        apply_changes(candidate, plan.changes, settings)
+        handles = apply_changes(candidate, plan.changes, settings)
         actual = inspect_dwg(candidate, settings)
-        verify_revision(expected, actual, plan.changes)
+        if sheet:
+            check_view(actual, sheet, handles)
+            prior = dict(actual, layouts=[l for l in actual["layouts"] if l["name"] != sheet.layout],
+                         paper_space={k:v for k,v in actual["paper_space"].items() if k != sheet.layout})
+            verify_revision(expected, prior, [])
+        else:
+            verify_revision(expected, actual, plan.changes)
         if _sha256(source) != parent["sha256"]:
             raise DrawingValidationError("Parent changed during verification.")
         write_json(stage/"verification.json", {"passed":True,"parent_unchanged":True,

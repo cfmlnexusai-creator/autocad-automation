@@ -51,10 +51,25 @@ def source_checks(source, model, response):
         m = view["members"]
         cap = m["cap"]
         cover = m["cover"]
-        rect(m["cap_layer"], origin, cap["corner"], cap["size"])
+        x,y = offset(cap["corner"],origin)
+        w,h = cap["size"]
+        if slab := m.get("slab"):
+            left,right = x-slab["left_extension"],x+w+slab["right_extension"]
+            bottom = y+h-slab["thickness"]
+            pts = [(x,y),(x+w,y),(x+w,bottom),(right,bottom),(right,y+h),(left,y+h),(left,bottom),(x,bottom)]
+            wire(m["cap_layer"],pts,True,[0]*8)
+        else:
+            rect(m["cap_layer"], origin, cap["corner"], cap["size"])
         rect(m["column_layer"], origin, m["column"]["corner"], m["column"]["size"])
         rect(view["cover_layer"], origin,
              [c + cover for c in cap["corner"]], [s - 2 * cover for s in cap["size"]])
+        for pier in m.get("pile_sections", []):
+            if m.get("show_pile_break"):
+                x,y = offset(pier["corner"],origin)
+                w,h = pier["size"]
+                wire(m["pile_layer"],[(x,y+h),(x,y),(x+w/2,y),(x+w,y),(x+w,y+h)],False,[0,.5,-.5,0])
+            else:
+                rect(m["pile_layer"], origin, pier["corner"], pier["size"])
         for pile in m["piles"]:
             circle(m["pile_layer"], offset(pile["center"], origin), pile["diameter"] / 2)
         for group in m["groups"]:
@@ -69,6 +84,20 @@ def source_checks(source, model, response):
             text(m["callout_layer"], group["callout"], offset(group["callout_at"], origin),
                  m["callout_height"], 9)
         for lead in view["leaders"]:
+            if view.get("automatic_leader_routing"):
+                # Independently constrain attachment and landing using the ORIGINAL
+                # source, without consulting the router's choice of route.
+                group = next(g for g in m["groups"] if g["mark"] == lead["mark"])
+                anchors = [offset(p, origin) for p in group["path"]]
+                landing = offset(lead["vertices"][-1], origin)
+                candidates = [e["geometry"]["Coordinates"] for e in actual
+                              if e["type"]=="AcDbLeader" and e["layer"]==m["callout_layer"]]
+                matches = [c for c in candidates if any(math.dist(c[:2],a)<=.001 for a in anchors) and math.dist(c[-3:-1],landing)<=.001]
+                if len(matches)==1:
+                    add("AcDbLeader", m["callout_layer"], tuple(matches[0]))
+                else:
+                    issues.append(f"Leader {lead['mark']} has no unique saved bar attachment and landing")
+                continue
             add("AcDbLeader", m["callout_layer"], tuple(
                 coordinate for point in lead["vertices"]
                 for coordinate in (*offset(point, origin), 0.0)

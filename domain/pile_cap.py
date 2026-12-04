@@ -84,6 +84,36 @@ class PileCapPlanInput(DraftingInput):
         return self
 
 
+class SlabShoulders(DraftingInput):
+    left_extension: FiniteFloat = Field(gt=0)
+    right_extension: FiniteFloat = Field(gt=0)
+    thickness: FiniteFloat = Field(gt=0)
+
+
+class SectionMembers(PileCapPlanInput):
+    """A vertical cut uses explicitly authored pile projections below the cap."""
+    piles: list[Pile] = Field(max_length=0)
+    slab: SlabShoulders | None = None
+    show_pile_break: bool = False
+    pile_sections: list[Footprint] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def aligned_section_members(self):
+        if self.slab and self.slab.thickness >= self.cap.size[1]:
+            raise ValueError("Slab thickness must be less than cap depth")
+        left, soffit = self.cap.corner
+        right = left + self.cap.size[0]
+        top = soffit + self.cap.size[1]
+        x, y = self.column.corner
+        if x < left or x + self.column.size[0] > right or abs(y-top) > 1e-6:
+            raise ValueError("The section support must meet the top of the cap within its width")
+        for pier in self.pile_sections:
+            x, y = pier.corner
+            if x < left or x + pier.size[0] > right or abs(y + pier.size[1] - soffit) > 1e-6:
+                raise ValueError("Each section pile must meet the soffit within the cap width")
+        return self
+
+
 def _within_cap(cap: Footprint, point: Point2D, clearance=0.0) -> bool:
     return all(lo + clearance - 1e-7 <= value <= lo + extent - clearance + 1e-7
                for lo, extent, value in zip(cap.corner, cap.size, point, strict=True))
@@ -119,10 +149,31 @@ def compose_pile_cap_plan(source: PileCapPlanInput) -> list[Operation]:
         ("cap", source.cap, source.cap_layer), ("column", source.column, source.column_layer)
     ):
         upper = tuple(a + b for a, b in zip(footprint.corner, footprint.size, strict=True))
-        if not all(_within_cap(source.cap, point) for point in (footprint.corner, upper)):
+        if not (label == "column" and isinstance(source, SectionMembers)) and not all(_within_cap(source.cap, point) for point in (footprint.corner, upper)):
             raise ValueError(f"{label} footprint extends beyond the approved cap")
+        if label == "cap" and isinstance(source, SectionMembers) and source.slab:
+            x,y = footprint.corner
+            r,t = upper
+            slab = source.slab
+            lwing,rwing = x-slab.left_extension,r+slab.right_extension
+            h = t-slab.thickness
+            points = [(x,y),(r,y),(r,h),(rwing,h),(rwing,t),(lwing,t),(lwing,h),(x,h)]
+            operations.append(dict(id=label,type="draw_polyline",layer=layer,points=points,closed=True))
+            continue
         operations.append({"id": label, "type": "draw_rectangle", "layer": layer,
                            "corner1": footprint.corner, "corner2": upper})
+    if isinstance(source, SectionMembers):
+        for i, pile in enumerate(source.pile_sections, 1):
+            upper = tuple(a+b for a,b in zip(pile.corner, pile.size))
+            if source.show_pile_break:
+                x,y = pile.corner
+                r,t = upper
+                operations.append(dict(id=f"pier{i}",type="draw_polyline",layer=source.pile_layer,
+                                       points=[(x,t),(x,y),((x+r)/2,y),(r,y),(r,t)],
+                                       bulges=[0,.5,-.5,0],closed=False))
+                continue
+            operations.append(dict(id=f"pier{i}", type="draw_rectangle", layer=source.pile_layer,
+                                   corner1=pile.corner, corner2=upper))
     for index, pile in enumerate(source.piles, 1):
         if not _within_cap(source.cap, pile.center, pile.diameter / 2):
             raise ValueError(f"Pile {index} is outside the cap outline")

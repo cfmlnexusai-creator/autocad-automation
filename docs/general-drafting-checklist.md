@@ -299,3 +299,47 @@ Surrendering mid-convergence wasted the rounds already paid for.
   still unchecked.
 - [ ] Keep unresolved client shape codes and missing engineering decisions
   explicit.
+
+Viewport fallback evidence: the built-in MVIEW command created a fresh AcDbViewport on SHEET-A1. Native readback of outputs/viewport-mview-1796365017605170800.dwg matched its new handle, center (210,148), size 300 by 200, enabled display and scale 0.5. Two pre-existing viewports were excluded by handle. Planner integration remains open.
+
+## Master-plan completion check, 4 December 2026
+
+Section 32 remains open. The regression suite passed 404 checks. All eight stored DWGs across drill-revisions, move-test and reinforcement-review matched their revision checksums. All five edited revisions matched the parent chain and had passing saved verification reports. These checks used stored evidence; this audit did not rerun generation or native readback.
+
+| Section 30 project | Evidence available | Outstanding acceptance |
+| --- | --- | --- |
+| A, structural | Reinforcement detail and two heading changes | Revised engineering input with dependent geometry, section and schedule updates |
+| B, mechanical | Drill drawing, sequential bore edits and bearing-plate work | One complex project demonstrating all required features and dependent revisions |
+| C, architectural | Word opening register and verified elevations | Coordinated floor plan, related views and multiple verified changes |
+| D, existing DWG | Isolated revisions, changed and preserved geometry, and passing native comparison records | Coverage is demonstrated for the tested edits |
+| E, persistence and recovery | Parent chains, persistent history and continuation across terminal runs | Controlled fault and verified recovery or rollback on a complex resumed project |
+
+Stage B remains active. Native viewport creation and readback are demonstrated. Paper-space sheet creation through the normal planning and execution path still requires implementation and acceptance. Continue tracking later stages separately.
+
+## Mandatory client structural benchmarks
+
+All four supplied PNGs are required at 1:50. Each case remains open until a generated DWG, visually reviewed sheet, independent native comparison and verified follow-up revision exist.
+
+| Reference | Local input under sample-inputs/inputs | Acceptance details visible in the reference |
+|---|---|---|
+| sample1.png, SECTION-PC2 | pc2_section.json | 4330 width, 2000 vertical dimension, C1 at 400, foundation SSL -1.600, bent reinforcement, pile breaks, local cover and revision 01 |
+| sample2.png, PILE CAP-PC2 (3NO'S) | pc2_plan.json | Four piles, C1, 4330 and 4180 dimension strings, additional bars, side-face and shear callouts, section arrows and dimensioned shapes |
+| sample3.png, SECTION-PC5 | pc5_section.json | 2090 width, SW1 at 300, 2000 vertical dimension alongside 1915, local cover and shear hook callouts |
+| sample4.png, PILE CAP-PC5 (2NO'S) | pc5_plan.json | 2090 by 5830, two piles, edge wall, side-face mark 15 and hook mark 23, clouds, triangles and linked section indicators |
+
+The member schedules span multiple views. Establish verified placement, section assignments, bend definitions and precedence of local revisions before exact generation. Both sections show revised side/bottom cover callouts of 75/110 while the PC5 plan JSON cites general side/bottom values of 50/150. Keep these as separate source claims. Raster pixel distances and extracted PDF paths do not establish model coordinates.
+
+Live sheet revision drill-revisions/rev-000003: OpenAI and MCP planned a captioned DRILL-REVIEW layout, native AutoCAD created it, and saved readback checked viewport dimensions, center, target, scale, caption and preservation of prior content. First attempt hit a busy COM setter; second requested caption clarification; third passed after fixes. Multi-view composition, title blocks and plotted visual acceptance remain open.
+
+## Four demonstration views generated through start.bat
+
+- PC2-plan — JOB-20261204-063553-eaea, 57 native entities independently verified against its synthetic input.
+- PC2-section — JOB-20261204-063617-b37f, 41 native entities independently verified against its synthetic input.
+- PC5-plan — JOB-20261204-063640-ceea, 55 native entities independently verified against its synthetic input.
+- PC5-section — JOB-20261204-063704-2931, 40 native entities independently verified against its synthetic input.
+
+Exact client acceptance remains open for all four. Deliverables and prompts: outputs/client-level-demonstrations-063553. The first runs exposed a dataset-format check that excluded single views and inconsistent submission coverage metadata. Corrections were made before the passing batch. Next: asymmetric face cover, slab shoulders and pile break profiles, then add revision symbols and compare plotted 1:50 sheets. Reconfirm local mark and hook geometry from the issued detailing revision.
+
+Apply [the mandatory review procedure](../REVIEW.md) to every drawing and revision. The four client-level schematic outputs failed reference acceptance.
+
+Reviewed section updates: PC2 JOB-20261204-065025-c9d9 and PC5 JOB-20261204-065054-e7d4. Reopened demonstration DWGs match the new connected cap/slab boundaries, curved pile breaks, support labels and extra native dimensions; both still fail the independent client inventory. Evidence: outputs/section-shoulder-review. Slab projections of 850 mm each are synthetic. Next unresolved items include per-face cover with actual reinforcement clearance, local dimension chains, bar-section symbols, revision clouds and 1:50 sheet presentation.

@@ -66,6 +66,12 @@ def submit_tool_definition(*, pile_cap_only: bool = False) -> dict[str, Any]:
         draft_schema["properties"]["operations"]["items"] = {
             "$ref": "#/$defs/DrawPileCapDetail"
         }
+        req = draft_schema["$defs"]["Requirement"]["properties"]
+        req["coverage"] = {"$ref":"#/$defs/CoverageSpec"}
+        req["mandatory"] = {"type":"boolean","enum":[True]}
+        coverage = draft_schema["$defs"]["CoverageSpec"]["properties"]
+        coverage.update(mode={"type":"string","enum":["at_least_one"]},
+                        dataset={"type":"string","enum":[DATASET]}, entity_kinds={"type":"null"})
         definitions = draft_schema.pop("$defs")
         used = {}
         pending = [draft_schema]
@@ -201,9 +207,12 @@ class DrawingPlanner:
 
         started_at = _time.perf_counter()
         prepared_detail = DATASET in self._dataset_fields(job_id)
+        system = _system_prompt(prompt + (" pile cap" if prepared_detail else ""))
+        if prepared_detail:
+            system += "\nThe validated input identifies a pile cap detail. Call find_drafting_skills with intent 'pile cap' before inspecting the dataset."
         files_block = "\n".join(f"- {f}" for f in input_files) or "- (none provided)"
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": _system_prompt(prompt)},
+            {"role": "system", "content": system},
             {
                 "role": "user",
                 "content": USER_TEMPLATE.format(

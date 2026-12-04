@@ -569,6 +569,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         if not saved["passed"]:
             print(f"  Saved drawing verification failed. See {job / 'saved_model_comparison.json'}")
             return 2
+        if inventory := getattr(args,"review_inventory",None):
+            from infrastructure.autocad.view_inventory import compare_inventory
+            independent = compare_inventory(Path(inventory),native)
+            evidence = job / "independent-inventory-review.json"
+            evidence.write_text(json.dumps(independent,indent=2),encoding="utf-8")
+            if not independent["passed"]:
+                print(f"  Drawing failed reference inventory review. See {evidence}")
+                args.generated_drawing = None
+                return 2
         print(f"  Reopened drawing verified ({saved['entities_checked']} entities).")
         if not any(op.type == "draw_pile_cap_detail" for op in plan.operations):
             from infrastructure.autocad.outline_preview import outline_preview
@@ -594,6 +603,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 2
         preview = job / "preview.svg"
         render_preview(native, response, preview)
+        from infrastructure.autocad.presentation_review import review_leaders
+        review = review_leaders(native)
+        review_path = job / "leader-routing-review.json"
+        review_path.write_text(json.dumps(review, indent=2), encoding="utf-8")
+        if not review["passed"]:
+            print(f"  Drawing failed leader routing review. See {review_path}")
+            args.generated_drawing = None
+            return 2
         print(f"  Saved pile-cap source verification passed ({proof['entities_verified']} entities)")
         print(f"  Preview: {preview}")
     return 0 if report.outcome == "success" else 2
@@ -755,6 +772,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_request_args(p_run)
     p_run.add_argument("--dry-run", action="store_true", help="do not open AutoCAD")
     p_run.add_argument("--yes", action="store_true", help="skip the approval prompt")
+    p_run.add_argument("--review-inventory", help="Independent model-space annotation and dimension requirements")
     p_run.set_defaults(func=cmd_run)
 
     project = sub.add_parser("project", help="open or resume an existing drawing project")

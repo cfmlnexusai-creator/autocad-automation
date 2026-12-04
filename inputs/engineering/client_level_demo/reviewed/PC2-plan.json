@@ -1,0 +1,867 @@
+{
+  "format": "pile-cap-view/1",
+  "status": "SYNTHETIC DEMONSTRATION - NOT FOR CONSTRUCTION",
+  "layers": [
+    {
+      "name": "S-CAP",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-PILES",
+      "color": 8,
+      "linetype": "Hidden"
+    },
+    {
+      "name": "S-COL",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-COVER",
+      "color": 8,
+      "linetype": "Hidden"
+    },
+    {
+      "name": "S-TOP-X",
+      "color": 3,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-TOP-Y",
+      "color": 4,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-BOT-X",
+      "color": 1,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-BOT-Y",
+      "color": 6,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-SIDE",
+      "color": 5,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "S-SHEAR",
+      "color": 2,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-LEADERS",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-SECTION",
+      "color": 5,
+      "linetype": "Center"
+    },
+    {
+      "name": "A-DIMS",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-TEXT",
+      "color": 7,
+      "linetype": "Continuous"
+    },
+    {
+      "name": "A-SHAPES",
+      "color": 7,
+      "linetype": "Continuous"
+    }
+  ],
+  "views": [
+    {
+      "side": "plan",
+      "origin": [
+        0,
+        0
+      ],
+      "heading": "PC2 PLAN - DEMONSTRATION",
+      "heading_at": [
+        2165.0,
+        -820
+      ],
+      "members": {
+        "units": "mm",
+        "datum": "Synthetic local plan coordinate system",
+        "source_revision": "SYNTHETIC-01",
+        "approval_reference": "Demonstration dimensions only",
+        "unresolved_conflicts": [],
+        "cap": {
+          "corner": [
+            0,
+            0
+          ],
+          "size": [
+            4330,
+            4330
+          ]
+        },
+        "piles": [
+          {
+            "center": [
+              995.9000000000001,
+              952.6
+            ],
+            "diameter": 660
+          },
+          {
+            "center": [
+              995.9000000000001,
+              3377.4
+            ],
+            "diameter": 660
+          },
+          {
+            "center": [
+              3334.1,
+              952.6
+            ],
+            "diameter": 660
+          },
+          {
+            "center": [
+              3334.1,
+              3377.4
+            ],
+            "diameter": 660
+          }
+        ],
+        "column": {
+          "corner": [
+            1965.0,
+            1685.0
+          ],
+          "size": [
+            400,
+            960
+          ]
+        },
+        "cover": 50,
+        "groups": [
+          {
+            "mark": "07",
+            "diameter": 20,
+            "path": [
+              [
+                100,
+                335.0
+              ],
+              [
+                100,
+                295.0
+              ],
+              [
+                155,
+                240.0
+              ],
+              [
+                4175,
+                240.0
+              ],
+              [
+                4230,
+                295.0
+              ],
+              [
+                4230,
+                335.0
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-TOP-X",
+            "callout": "07  D20  T1  /  DEMO",
+            "callout_at": [
+              4930,
+              325.625
+            ]
+          },
+          {
+            "mark": "08",
+            "diameter": 20,
+            "path": [
+              [
+                807.5,
+                110
+              ],
+              [
+                767.5,
+                110
+              ],
+              [
+                712.5,
+                165
+              ],
+              [
+                712.5,
+                4165
+              ],
+              [
+                767.5,
+                4220
+              ],
+              [
+                807.5,
+                4220
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-TOP-X",
+            "callout": "08  D20  T2  /  DEMO",
+            "callout_at": [
+              4930,
+              3031.875
+            ]
+          },
+          {
+            "mark": "06",
+            "diameter": 20,
+            "path": [
+              [
+                136,
+                1280.0
+              ],
+              [
+                136,
+                1240.0
+              ],
+              [
+                191,
+                1185.0
+              ],
+              [
+                4139,
+                1185.0
+              ],
+              [
+                4194,
+                1240.0
+              ],
+              [
+                4194,
+                1280.0
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-BOT-X",
+            "callout": "06  D20  B1  /  DEMO",
+            "callout_at": [
+              4930,
+              866.875
+            ]
+          },
+          {
+            "mark": "09",
+            "diameter": 20,
+            "path": [
+              [
+                1752.5,
+                110
+              ],
+              [
+                1712.5,
+                110
+              ],
+              [
+                1657.5,
+                165
+              ],
+              [
+                1657.5,
+                4165
+              ],
+              [
+                1712.5,
+                4220
+              ],
+              [
+                1752.5,
+                4220
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-BOT-X",
+            "callout": "09  D20  B2  /  DEMO",
+            "callout_at": [
+              4930,
+              3573.125
+            ]
+          },
+          {
+            "mark": "04",
+            "diameter": 20,
+            "path": [
+              [
+                172,
+                2225.0
+              ],
+              [
+                172,
+                2185.0
+              ],
+              [
+                227,
+                2130.0
+              ],
+              [
+                4103,
+                2130.0
+              ],
+              [
+                4158,
+                2185.0
+              ],
+              [
+                4158,
+                2225.0
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-SIDE",
+            "callout": "04  D20  SF BAR EF  /  DEMO",
+            "callout_at": [
+              4930,
+              1408.125
+            ]
+          },
+          {
+            "mark": "23",
+            "diameter": 16,
+            "path": [
+              [
+                190,
+                2697.5
+              ],
+              [
+                190,
+                2657.5
+              ],
+              [
+                245,
+                2602.5
+              ],
+              [
+                4085,
+                2602.5
+              ],
+              [
+                4140,
+                2657.5
+              ],
+              [
+                4140,
+                2697.5
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-SHEAR",
+            "callout": "23  D16  SHEAR HOOKS  /  DEMO",
+            "callout_at": [
+              4930,
+              1949.375
+            ]
+          },
+          {
+            "mark": "10",
+            "diameter": 20,
+            "path": [
+              [
+                208,
+                3170.0
+              ],
+              [
+                208,
+                3130.0
+              ],
+              [
+                263,
+                3075.0
+              ],
+              [
+                4067,
+                3075.0
+              ],
+              [
+                4122,
+                3130.0
+              ],
+              [
+                4122,
+                3170.0
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-BOT-X",
+            "callout": "10  D20  ADDITIONAL B1  /  DEMO",
+            "callout_at": [
+              4930,
+              2490.625
+            ]
+          },
+          {
+            "mark": "05",
+            "diameter": 20,
+            "path": [
+              [
+                3642.5,
+                110
+              ],
+              [
+                3602.5,
+                110
+              ],
+              [
+                3547.5,
+                165
+              ],
+              [
+                3547.5,
+                4165
+              ],
+              [
+                3602.5,
+                4220
+              ],
+              [
+                3642.5,
+                4220
+              ]
+            ],
+            "bulges": [
+              0,
+              0.41421356,
+              0,
+              0.41421356,
+              0
+            ],
+            "closed": false,
+            "step": [
+              0,
+              0
+            ],
+            "count": 1,
+            "layer": "S-BOT-X",
+            "callout": "05  D20  ADDITIONAL B2  /  DEMO",
+            "callout_at": [
+              4930,
+              4114.375
+            ]
+          }
+        ],
+        "cap_layer": "S-CAP",
+        "pile_layer": "S-PILES",
+        "column_layer": "S-COL",
+        "callout_layer": "A-LEADERS",
+        "callout_height": 62
+      },
+      "cover_layer": "S-COVER",
+      "dimension_layer": "A-DIMS",
+      "dimension_height": 80,
+      "marker_layer": "A-SECTION",
+      "markers": [
+        {
+          "text": "PC2",
+          "start": [
+            -190,
+            2165.0
+          ],
+          "end": [
+            4520,
+            2165.0
+          ],
+          "radius": 80
+        }
+      ],
+      "leaders": [
+        {
+          "mark": "07",
+          "vertices": [
+            [
+              4230,
+              335.0
+            ],
+            [
+              4690,
+              270.625
+            ],
+            [
+              4870,
+              270.625
+            ]
+          ]
+        },
+        {
+          "mark": "08",
+          "vertices": [
+            [
+              807.5,
+              4220
+            ],
+            [
+              4690,
+              2976.875
+            ],
+            [
+              4870,
+              2976.875
+            ]
+          ]
+        },
+        {
+          "mark": "06",
+          "vertices": [
+            [
+              4194,
+              1280.0
+            ],
+            [
+              4690,
+              811.875
+            ],
+            [
+              4870,
+              811.875
+            ]
+          ]
+        },
+        {
+          "mark": "09",
+          "vertices": [
+            [
+              1657.5,
+              4165
+            ],
+            [
+              4690,
+              3518.125
+            ],
+            [
+              4870,
+              3518.125
+            ]
+          ]
+        },
+        {
+          "mark": "04",
+          "vertices": [
+            [
+              4158,
+              2225.0
+            ],
+            [
+              4690,
+              1353.125
+            ],
+            [
+              4870,
+              1353.125
+            ]
+          ]
+        },
+        {
+          "mark": "23",
+          "vertices": [
+            [
+              4140,
+              2697.5
+            ],
+            [
+              4690,
+              1894.375
+            ],
+            [
+              4870,
+              1894.375
+            ]
+          ]
+        },
+        {
+          "mark": "10",
+          "vertices": [
+            [
+              4122,
+              3170.0
+            ],
+            [
+              4690,
+              2435.625
+            ],
+            [
+              4870,
+              2435.625
+            ]
+          ]
+        },
+        {
+          "mark": "05",
+          "vertices": [
+            [
+              3642.5,
+              4220
+            ],
+            [
+              4690,
+              4059.375
+            ],
+            [
+              4870,
+              4059.375
+            ]
+          ]
+        }
+      ],
+      "dimensions": [
+        {
+          "kind": "linear_horizontal",
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            4330,
+            0
+          ],
+          "dim_line": [
+            0,
+            -510
+          ]
+        },
+        {
+          "kind": "linear_vertical",
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            0,
+            4330
+          ],
+          "dim_line": [
+            -350,
+            0
+          ]
+        }
+      ],
+      "automatic_leader_routing": true
+    }
+  ],
+  "diagrams": [
+    {
+      "mark": "07",
+      "origin": [
+        6880,
+        270.625
+      ],
+      "scale": 0.085,
+      "label": "07",
+      "label_at": [
+        7410,
+        300.625
+      ]
+    },
+    {
+      "mark": "08",
+      "origin": [
+        6880,
+        2976.875
+      ],
+      "scale": 0.085,
+      "label": "08",
+      "label_at": [
+        7410,
+        3006.875
+      ]
+    },
+    {
+      "mark": "06",
+      "origin": [
+        6880,
+        811.875
+      ],
+      "scale": 0.085,
+      "label": "06",
+      "label_at": [
+        7410,
+        841.875
+      ]
+    },
+    {
+      "mark": "09",
+      "origin": [
+        6880,
+        3518.125
+      ],
+      "scale": 0.085,
+      "label": "09",
+      "label_at": [
+        7410,
+        3548.125
+      ]
+    },
+    {
+      "mark": "04",
+      "origin": [
+        6880,
+        1353.125
+      ],
+      "scale": 0.085,
+      "label": "04",
+      "label_at": [
+        7410,
+        1383.125
+      ]
+    },
+    {
+      "mark": "23",
+      "origin": [
+        6880,
+        1894.375
+      ],
+      "scale": 0.085,
+      "label": "23",
+      "label_at": [
+        7410,
+        1924.375
+      ]
+    },
+    {
+      "mark": "10",
+      "origin": [
+        6880,
+        2435.625
+      ],
+      "scale": 0.085,
+      "label": "10",
+      "label_at": [
+        7410,
+        2465.625
+      ]
+    },
+    {
+      "mark": "05",
+      "origin": [
+        6880,
+        4059.375
+      ],
+      "scale": 0.085,
+      "label": "05",
+      "label_at": [
+        7410,
+        4089.375
+      ]
+    }
+  ],
+  "diagrams_layer": "A-SHAPES",
+  "notes_layer": "A-TEXT",
+  "notes": [
+    {
+      "text": "SYNTHETIC DEMONSTRATION - NOT FOR CONSTRUCTION",
+      "position": [
+        2165.0,
+        -1000
+      ],
+      "height": 65
+    },
+    {
+      "text": "SCHEMATIC BAR PATHS / DEMONSTRATION ASSUMPTIONS",
+      "position": [
+        2165.0,
+        -1150
+      ],
+      "height": 55
+    }
+  ]
+}

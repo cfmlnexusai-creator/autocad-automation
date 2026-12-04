@@ -143,7 +143,12 @@ def apply_changes(candidate: Path, changes, settings):
             for index in range(connection.read_com(lambda: model.Count)):
                 item = connection.read_com(lambda: Dispatch(model.Item(index)._oleobj_))
                 objects[connection.read_com(lambda: item.Handle)] = item
+            handles = None
             for change in changes:
+                if getattr(change, "kind", None) == "create_sheet":
+                    from infrastructure.autocad.sheet_view import create_view
+                    handles = create_view(connection, doc, change)
+                    continue
                 item = objects[change.handle]
                 kind = getattr(change, "kind", None)
                 if kind is not None:
@@ -158,6 +163,7 @@ def apply_changes(candidate: Path, changes, settings):
                         raise DrawingValidationError(f"Circle {change.handle} differs from the approved edit.")
                     item.Radius = change.new_radius
             doc.Save()
+            return handles
         finally:
             connection.close_document(doc)
 

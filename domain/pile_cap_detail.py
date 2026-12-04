@@ -8,7 +8,7 @@ from pydantic import Field, FiniteFloat, model_validator
 
 from domain.pile_cap import (
     DraftingInput, OPERATIONS, Footprint, PileCapPlanInput, Point2D,
-    ReinforcementGroup, compose_pile_cap_plan,
+    SectionMembers, ReinforcementGroup, compose_pile_cap_plan,
 )
 
 
@@ -49,11 +49,12 @@ class SectionMarker(DraftingInput):
 
 
 class DetailView(DraftingInput):
-    side: Literal["top", "bottom"]
+    automatic_leader_routing: bool = False
+    side: Literal["top", "bottom", "plan", "section"]
     origin: Point2D
     heading: str
     heading_at: Point2D
-    members: PileCapPlanInput
+    members: SectionMembers | PileCapPlanInput
     cover_layer: str
     dimension_layer: str
     dimension_height: FiniteFloat = Field(gt=0)
@@ -64,6 +65,8 @@ class DetailView(DraftingInput):
 
     @model_validator(mode="after")
     def complete_callouts(self):
+        if (self.side == "section") != isinstance(self.members, SectionMembers):
+            raise ValueError("Section views require pile projections; plan views require pile footprints")
         marks = Counter(group.mark for group in self.members.groups)
         if Counter(leader.mark for leader in self.leaders) != marks or any(n > 1 for n in marks.values()):
             raise ValueError("Provide one leader for each unique mark in the view")
@@ -71,6 +74,9 @@ class DetailView(DraftingInput):
         for leader in self.leaders:
             if leader.vertices[0] not in groups[leader.mark].path:
                 raise ValueError(f"Leader {leader.mark} does not start on its approved path")
+        if self.automatic_leader_routing:
+            from domain.leader_routing import route_leaders
+            route_leaders(self)
         return self
 
 
@@ -89,10 +95,10 @@ class SheetNote(DraftingInput):
 
 
 class PileCapDetailInput(DraftingInput):
-    format: Literal["pile-cap-detail/1"]
+    format: Literal["pile-cap-detail/1", "pile-cap-view/1"]
     status: Literal["SYNTHETIC DEMONSTRATION - NOT FOR CONSTRUCTION"]
     layers: list[DraftLayer] = Field(min_length=1, max_length=30)
-    views: list[DetailView] = Field(min_length=2, max_length=2)
+    views: list[DetailView] = Field(min_length=1, max_length=2)
     diagrams: list[BarDiagram] = Field(min_length=1, max_length=50)
     diagrams_layer: str
     notes: list[SheetNote] = Field(min_length=1)
@@ -100,7 +106,9 @@ class PileCapDetailInput(DraftingInput):
 
     @model_validator(mode="after")
     def complete_sheet(self):
-        if {view.side for view in self.views} != {"top", "bottom"}:
+        if self.format == "pile-cap-view/1" and (len(self.views) != 1 or self.views[0].side not in {"plan","section"}):
+            raise ValueError("A single-view detail requires one plan or section")
+        if self.format == "pile-cap-detail/1" and {view.side for view in self.views} != {"top", "bottom"}:
             raise ValueError("Exactly one top view and one bottom view are required")
         marks = [group.mark for view in self.views for group in view.members.groups]
         if sorted(diagram.mark for diagram in self.diagrams) != sorted(marks) or len(marks) != len(set(marks)):
@@ -120,7 +128,7 @@ def expected_entity_count(source: PileCapDetailInput) -> int:
     """Count the authored objects independently of patch or plan expansion."""
     per_view = sum(
         4  # cap, column, cover, heading
-        + len(view.members.piles)
+        + len(getattr(view.members,"pile_sections", [])) + len(view.members.piles)
         + sum(group.count + 1 for group in view.members.groups)
         + len(view.leaders) + len(view.dimensions) + 5 * len(view.markers)
         for view in source.views
