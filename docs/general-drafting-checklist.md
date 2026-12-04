@@ -45,7 +45,7 @@ Baseline commit for this work: `c7a5154`.
   modes and the registry gates (every entity-creating primitive declares a DXF
   type, is dispatched by the runner, and every library file is loaded).
   Section 14 covers the stated-value check and the coincident-geometry check.
-  355 checks pass.
+  378 checks pass (section 15 covers the native entity edits).
 - [x] Nested engineering JSON is usable as written: a named nested object
   becomes a one-record sheet whatever it contains, a short numeric array
   becomes one column per ordinate, and a list of plain values becomes indexed
@@ -142,12 +142,37 @@ Six defects in the engine were found by running it, not by reading it:
   claims solid material where the part has none, and no stated number can
   express it. It needs a geometric check: geometry of other operations that
   falls inside a hatch boundary and is not an island.
-- [ ] Modification operations on an existing drawing: move, rotate, scale,
-  mirror, copy, offset, erase and per-entity property edits, with pre/post
-  comparison of unrelated handles. Every underlying method is probed and
-  reachable by handle (`Move`, `Rotate`, `ScaleEntity`, `Mirror`, `Copy`,
-  `Offset`, `Delete`, `HandleToObject`). The current revision editor supports
-  only circle radius and single-line text changes.
+- [x] Modification operations on an existing drawing. `move`, `copy`,
+  `rotate`, `scale`, `delete` and `set_layer` apply by handle through
+  AutoCAD's own methods, alongside the existing circle-radius and text edits.
+  Each one is predicted in Python first (`domain/entity_edits.py`) and the
+  saved drawing is compared against that prediction, so nothing is accepted
+  because AutoCAD reported no error. Edits of different kinds compose on one
+  entity; repeating a kind, or editing something this revision deletes, is
+  refused. Naming a layer the drawing has not got creates it, and the
+  prediction says so.
+
+  Verified live. `outputs/projects/move-test/rev-000001`, from the ordinary
+  instruction "Move the bolt hole at the top right 15 units to the left, and
+  put it on layer DRILL." Re-inspecting both revisions independently
+  afterwards: 20 entities before and after, handles identical, exactly one
+  entity changed (X 311.626749 to 296.626749, a displacement of -15.000000,
+  layer BOLT_HOLES to DRILL), the other 19 byte-identical, DRILL added to the
+  layer table and no existing layer disturbed. One API call, 2,544 input
+  tokens of which 2,304 cached, 54 output.
+
+  Three defects came out of that live run and none of them from the offline
+  suite: the revision tool sent a `oneOf` schema OpenAI's strict mode rejects;
+  the one-edit-per-handle rule refused "move it and change its layer", which is
+  a single ordinary instruction; and assigning an entity to a layer that does
+  not exist fails in AutoCAD with "Key not found".
+
+  Mirror, offset, trim, extend, break, join and stretch are deliberately absent
+  rather than approximated: their results come from AutoCAD's own curve
+  intersection and selection behaviour, so a Python prediction of them would be
+  a second geometry engine, and a mismatch would prove nothing about the
+  drawing. `describe_support()` reports each one with its reason, and the
+  planner is only ever shown what can be verified.
 - [ ] Paper-space layouts and viewports. Probed and reachable (`AddPViewport`
   with `CustomScale`); not yet exposed as operations. Sheets are composed in
   model space.

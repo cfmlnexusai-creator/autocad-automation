@@ -2941,6 +2941,180 @@ merge_semantic_review(waved, {item.requirement_id: {"status": "satisfied",
 check("the semantic pass cannot resolve an unrealised stated value",
       not waved.passed and len(waved.stated_values) == 1)
 
+section("15. Native entity edits on an existing drawing")
+
+import math
+
+from application.services.drawing_project import RevisionPlan as _RevisionPlan
+from domain.entity_edits import PlanarTransform as _PT
+from domain.entity_edits import describe_support as _describe_support
+from domain.entity_edits import transform_geometry as _transform_geometry
+from infrastructure.autocad.revision_edits import expected_after as _expected_after
+from infrastructure.autocad.revision_edits import verify_revision as _verify_revision
+
+
+def _drawing(*entities):
+    return {"source": "x.dwg", "insunits": 4, "model_space": list(entities),
+            "layers": ["0", "STEEL"], "blocks": []}
+
+
+def _circle(handle, cx, cy, r, layer="0"):
+    return {"handle": handle, "type": "AcDbCircle", "layer": layer,
+            "geometry": {"Center": (cx, cy, 0.0), "Radius": r, "Normal": (0.0, 0.0, 1.0)},
+            "unreadable_properties": []}
+
+
+def _line(handle, x1, y1, x2, y2, layer="0"):
+    return {"handle": handle, "type": "AcDbLine", "layer": layer,
+            "geometry": {"StartPoint": (x1, y1, 0.0), "EndPoint": (x2, y2, 0.0)},
+            "unreadable_properties": []}
+
+
+def _edits(*changes):
+    return _RevisionPlan.model_validate({"clarification": "", "changes": list(changes)}).changes
+
+
+_BEFORE = _drawing(_circle("A", 0, 0, 10), _line("B", 0, 0, 100, 0))
+
+# -- the transform arithmetic itself ---------------------------------------
+_t = _PT(angle=math.radians(90), base=(10, 0))
+_p = _t.point((20, 0, 0))
+check("a rotation turns about its base point, not the origin",
+      abs(_p[0] - 10) < 1e-9 and abs(_p[1] - 10) < 1e-9, str(_p))
+check("a scale about a base point holds that point still",
+      _PT(scale=2.0, base=(10, 10)).point((10, 10, 0)) == [10.0, 10.0, 0.0])
+check("a direction is rotated and scaled but never translated",
+      _PT(dx=50, dy=50, scale=2.0).vector((1, 0)) == [2.0, 0.0])
+
+_moved = _transform_geometry(
+    {"Center": (0, 0, 0), "Radius": 10.0, "StartAngle": 0.0,
+     "EndAngle": math.radians(90), "Normal": (0, 0, 1)},
+    _PT(angle=math.radians(45)), "AcDbArc")
+check("an arc carries both of its angles round",
+      abs(_moved["StartAngle"] - math.radians(45)) < 1e-12
+      and abs(_moved["EndAngle"] - math.radians(135)) < 1e-12)
+
+_poly = _transform_geometry(
+    {"Coordinates": (0, 0, 10, 0, 10, 10), "Closed": True, "Elevation": 0.0,
+     "Normal": (0, 0, 1), "Bulges": [0.0, 1.0, 0.0]},
+    _PT(dx=5, dy=5), "AcDbPolyline")
+check("every polyline vertex moves and its bulges are untouched",
+      _poly["Coordinates"] == (5.0, 5.0, 15.0, 5.0, 15.0, 15.0)
+      and _poly["Bulges"] == [0.0, 1.0, 0.0])
+
+_text = _transform_geometry(
+    {"TextString": "NOTE", "InsertionPoint": (0, 0, 0), "Height": 10.0, "Rotation": 0.0,
+     "Alignment": 0, "StyleName": "Standard", "ScaleFactor": 1.0,
+     "BoundingBox": ((0, 0, 0), (40, 10, 0))},
+    _PT(angle=math.radians(30)), "AcDbText")
+check("rotated text keeps its string and drops the computed bounding box",
+      _text["TextString"] == "NOTE" and "BoundingBox" not in _text)
+
+# -- the predicted drawing --------------------------------------------------
+_after = _expected_after(_BEFORE, _edits({"kind": "move", "handle": "A", "dx": 50, "dy": 0}))
+check("a move changes the named entity and nothing else",
+      _after["model_space"][0]["geometry"]["Center"] == (50.0, 0.0, 0.0)
+      and _after["model_space"][1] == _BEFORE["model_space"][1])
+
+_after = _expected_after(_BEFORE, _edits({"kind": "delete", "handle": "B"}))
+check("a delete removes exactly one entity",
+      len(_after["model_space"]) == 1 and _after["model_space"][0]["handle"] == "A")
+
+_after = _expected_after(_BEFORE, _edits({"kind": "copy", "handle": "A", "dx": 200, "dy": 0}))
+_added = [e for e in _after["model_space"] if e.get("handle") is None]
+check("a copy predicts a new entity whose handle AutoCAD has not yet assigned",
+      len(_added) == 1 and _added[0]["geometry"]["Center"] == (200.0, 0.0, 0.0)
+      and _after["model_space"][0]["geometry"]["Center"] == (0.0, 0.0, 0.0))
+
+# -- edits that must be refused before anything is touched ------------------
+for _label, _change, _fragment in [
+    ("a move of zero", {"kind": "move", "handle": "A", "dx": 0, "dy": 0}, "no displacement"),
+    ("a full turn", {"kind": "rotate", "handle": "A", "base_point": [0, 0],
+                     "angle_degrees": 360}, "no effect"),
+    ("a scale of one", {"kind": "scale", "handle": "A", "base_point": [0, 0],
+                        "factor": 1}, "no effect"),
+    ("a layer change to the layer it is on",
+     {"kind": "set_layer", "handle": "A", "new_layer": "0"}, "already on layer"),
+    ("an unknown handle", {"kind": "move", "handle": "FFFF", "dx": 1, "dy": 1}, "unique"),
+]:
+    try:
+        _expected_after(_BEFORE, _edits(_change))
+        check(_label + " is refused", False, "accepted")
+    except DrawingValidationError as _exc:
+        check(_label + " is refused", _fragment in str(_exc), str(_exc)[:70])
+
+_hatch = {"handle": "1A", "type": "AcDbHatch", "layer": "0",
+          "geometry": {"PatternName": "ANSI31", "Area": 100.0}, "unreadable_properties": []}
+try:
+    _expected_after(_drawing(_hatch), _edits({"kind": "move", "handle": "1A", "dx": 1, "dy": 1}))
+    check("a transform of a type that cannot be predicted is refused", False, "accepted")
+except DrawingValidationError as _exc:
+    check("a transform of a type that cannot be predicted is refused",
+          "cannot be predicted" in str(_exc))
+
+_partial = _circle("2B", 0, 0, 5)
+_partial["unreadable_properties"] = ["Normal"]
+try:
+    _expected_after(_drawing(_partial), _edits({"kind": "move", "handle": "2B", "dx": 1, "dy": 1}))
+    check("an entity that was not fully read is refused", False, "accepted")
+except DrawingValidationError as _exc:
+    check("an entity that was not fully read is refused", "cannot be verified" in str(_exc))
+
+# -- verification of what was actually saved --------------------------------
+_plan = _edits({"kind": "move", "handle": "A", "dx": 50, "dy": 0})
+try:
+    _verify_revision(_expected_after(_BEFORE, _plan),
+                     _drawing(_circle("A", 50.0000000001, 0, 10), _line("B", 0, 0, 100, 0)),
+                     _plan)
+    check("double-precision drift on the edited entity is tolerated", True)
+except DrawingValidationError as _exc:
+    check("double-precision drift on the edited entity is tolerated", False, str(_exc)[:70])
+
+try:
+    _verify_revision(_expected_after(_BEFORE, _plan),
+                     _drawing(_circle("A", 50, 0, 10), _line("B", 0, 0, 100, 0.5)), _plan)
+    check("an entity no edit named must not move", False, "a disturbed entity passed")
+except DrawingValidationError as _exc:
+    check("an entity no edit named must not move", "no edit named" in str(_exc))
+
+try:
+    _verify_revision(_expected_after(_BEFORE, _plan),
+                     _drawing(_circle("A", 40, 0, 10), _line("B", 0, 0, 100, 0)), _plan)
+    check("a transform applied wrongly is caught", False, "accepted")
+except DrawingValidationError as _exc:
+    check("a transform applied wrongly is caught", "does not match the prediction" in str(_exc))
+
+_copy_plan = _edits({"kind": "copy", "handle": "A", "dx": 200, "dy": 0})
+_expected_copy = _expected_after(_BEFORE, _copy_plan)
+try:
+    _verify_revision(_expected_copy,
+                     _drawing(_circle("A", 0, 0, 10), _line("B", 0, 0, 100, 0),
+                              _circle("D1", 200, 0, 10)), _copy_plan)
+    _matched = [e for e in _expected_copy["model_space"] if e.get("copied_from")]
+    check("a copy is matched on its geometry and adopts the real handle",
+          bool(_matched) and _matched[0]["handle"] == "D1")
+except DrawingValidationError as _exc:
+    check("a copy is matched on its geometry and adopts the real handle", False, str(_exc)[:70])
+
+try:
+    _verify_revision(_expected_after(_BEFORE, _copy_plan),
+                     _drawing(_circle("A", 0, 0, 10), _line("B", 0, 0, 100, 0),
+                              _circle("D1", 200, 0, 10), _circle("D2", 400, 0, 10)), _copy_plan)
+    check("an entity nobody asked for is caught", False, "accepted")
+except DrawingValidationError as _exc:
+    check("an entity nobody asked for is caught", "does not account for" in str(_exc))
+
+# -- the capability report must not promise what it cannot predict ----------
+_support = _describe_support()
+check("the planner is offered only predictable edits",
+      set(_support["supported_edits"])
+      == {"move", "copy", "rotate", "scale", "delete", "set_layer"})
+check("unpredictable edits are declared with a reason, not hidden",
+      set(_support["unsupported_edits"])
+      == {"mirror", "offset", "trim", "extend", "break", "join", "stretch"}
+      and all(_support["unsupported_edits"].values()))
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pc2-job", type=Path, help="Also verify an exported PC2 job.")
 args = parser.parse_args()
